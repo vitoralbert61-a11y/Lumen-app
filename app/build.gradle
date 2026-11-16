@@ -1,0 +1,45 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'br.vitor.lumen'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'br.vitor.lumen'
+        minSdk 26
+        targetSdk 34
+        versionCode 1
+        versionName '1.0'
+    }
+
+    // chave fixa: assim cada APK novo instala por cima do anterior
+    signingConfigs {
+        fixa {
+            storeFile file('lumen.keystore')
+            storePassword 'lumen123'
+            keyAlias 'lumen'
+            keyPassword 'lumen123'
+        }
+    }
+    buildTypes {
+        debug { signingConfig signingConfigs.fixa }
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.fixa
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    lint { abortOnError false; checkReleaseBuilds false }
+}
+
+dependencies {
+    implementation 'androidx.work:work-runtime:2.9.1'
+    implementation 'androidx.activity:activity:1.9.3'
+    implementation 'androidx.core:core:1.13.1'
+    implementation platform('org.jetbrains.kotlin:kotlin-bom:1.8.22')
+}
