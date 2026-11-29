@@ -2,7 +2,7 @@
 /* Lumen — galeria de fotos do Umbrel */
 (() => {
 const N = window.LumenNative || null;          // presente dentro do app Android
-const VERSION = '1.0';
+const VERSION = '1.1';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -86,7 +86,7 @@ async function api(path, opts = {}) {
     body: opts.body ? JSON.stringify(opts.body) : undefined,
     credentials: 'same-origin', cache: 'no-store',
   });
-  if (r.status === 401 && !opts.noLogin) { showLogin(); throw new Error('Faça login'); }
+  if (r.status === 401 && !opts.noLogin) { if (N && N.setToken) N.setToken(''); showLogin(); throw new Error('Faça login'); }
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j.error || 'Erro ' + r.status);
   return j;
@@ -460,7 +460,7 @@ async function vPhotos(main) {
   if (!S.loaded) { main.innerHTML = '<div class="empty"><div class="spin" style="position:static;margin:20px auto"></div></div>'; await loadAll(); }
   main.innerHTML = '';
   if (!S.all.length) {
-    main.innerHTML = emptyBox('photo', 'Nenhuma foto ainda', N ? 'Ligue o backup do celular em Ajustes ou toque em ⬆ para enviar.' : 'Toque em ⬆ para enviar fotos, ou coloque arquivos na pasta Fotos do Umbrel.');
+    main.innerHTML = emptyBox('photo', 'Nenhuma foto ainda', N ? 'Ligue o backup do celular em Ajustes ou toque em ⬆ para enviar.' : `Toque em ⬆ para enviar fotos, ou coloque arquivos na pasta Fotos / ${S.me ? S.me.folder : ''} do Umbrel.`);
     return;
   }
   const mem = memories();
@@ -558,9 +558,9 @@ async function vFolders(main) {
   const j = await api('folders');
   S.folders = j.folders;
   if (!j.folders.length) { main.innerHTML = emptyBox('folder', 'Nenhuma pasta', 'As pastas dentro de "Fotos" no Umbrel aparecem aqui.'); return; }
-  main.innerHTML = `<div class="head"><p>As pastas de "Fotos" no app Arquivos do Umbrel.</p></div><div class="cards">${j.folders.map((f, i) => {
-    const parts = f.path ? f.path.split('/') : [];
-    const name = parts.length ? parts[parts.length - 1] : 'Fotos (raiz)';
+  main.innerHTML = `<div class="head"><p>Suas pastas em "Fotos${S.me ? ' / ' + esc(S.me.folder) : ''}" no app Arquivos do Umbrel.</p></div><div class="cards">${j.folders.map((f, i) => {
+    const parts = f.label ? f.label.split('/') : [];
+    const name = parts.length ? parts[parts.length - 1] : (f.path ? 'Minha pasta' : 'Fotos (raiz)');
     const parent = parts.slice(0, -1).join(' / ');
     return `<div class="card" data-i="${i}"><div class="cv"><img src="${thumb(f.cover)}" alt="" loading="lazy"></div><div class="nm">${esc(name)}</div>${parent ? `<div class="folder-path">${esc(parent)}</div>` : ''}<div class="ct">${plural(f.count, 'item', 'itens')}</div></div>`;
   }).join('')}</div>`;
@@ -568,10 +568,13 @@ async function vFolders(main) {
 }
 async function vFolder(main, f) {
   const p = f === '.' ? '' : f;
-  setBar(topBar(p ? p.split('/').pop() : 'Fotos (raiz)', { back: true }));
+  const mine = S.me && (p === S.me.folder || p.startsWith(S.me.folder + '/'));
+  const label = mine ? p.slice(S.me.folder.length + 1) : p;
+  setBar(topBar(label ? label.split('/').pop() : (p ? 'Minha pasta' : 'Fotos (raiz)'), { back: true }));
   const r = await api('media?folder=' + encodeURIComponent(p));
   const items = r.items.map(toItem);
   main.innerHTML = `<div class="head"><p>${esc(p ? 'Fotos / ' + p.split('/').join(' / ') : 'Fotos')} · ${plural(items.length, 'item', 'itens')}</p></div>`;
+  void label;
   if (!items.length) { main.insertAdjacentHTML('beforeend', emptyBox('folder', 'Pasta vazia', '')); return; }
   gridView(main, items, { group: 'day' });
 }
@@ -627,7 +630,8 @@ async function vSettings(main) {
     else html += `<div class="panel"><h3>Backup do celular</h3><div class="prow">${ic('phone')}<div class="tx">Use o app Lumen para Android<small>Ele envia sozinho as fotos novas da câmera para cá, em casa ou pelo Tailscale.</small></div></div></div>`;
     if (st.devices && st.devices.length) html += `<div class="panel"><h3>Celulares que fazem backup</h3>${st.devices.map(d => `<div class="prow">${ic('phone')}<div class="tx">${esc(d.device)}<small>${plural(d.n, 'item enviado', 'itens enviados')} · último ${ago(d.last)}</small></div></div>`).join('')}</div>`;
     if (N) html += connPanel();
-    if (S.need) html += `<div class="panel"><div class="prow">${ic('logout')}<div class="tx">Sair<small>Pede a senha de novo neste aparelho</small></div><button class="chip" data-act="logout">Sair</button></div></div>`;
+    html += accountPanel();
+    if (S.me && S.me.admin) html += await usersPanel();
     html += `<p style="color:var(--mut);text-align:center;font-size:12.5px;margin:22px">Lumen ${VERSION}${N && N.version ? ' · app ' + esc(N.version()) : ''}</p>`;
     const keep = document.activeElement && document.activeElement.closest && document.activeElement.closest('#main') ? document.activeElement.id : null;
     if (keep) return; // não redesenha enquanto digita
@@ -635,6 +639,8 @@ async function vSettings(main) {
   };
   main.onclick = async e => {
     const g = e.target.closest('[data-go]'); if (g) return go(g.dataset.go);
+    const ua = e.target.closest('[data-user]');
+    if (ua) { try { await userAction(ua.dataset.user, +ua.dataset.id); await draw(); } catch (err) { fail(err); } return; }
     const sw = e.target.closest('[data-bk]');
     if (sw && N) {
       const st = JSON.parse(N.getBackupState());
@@ -652,6 +658,70 @@ async function vSettings(main) {
   };
   await draw();
   setTimer = setInterval(draw, N ? 2000 : 8000);
+}
+function accountPanel() {
+  const u = S.me || {};
+  return `<div class="panel"><h3>Minha conta</h3>
+    <div class="prow">${ic('phone')}<div class="tx">${esc(u.name || '')}${u.admin ? ' <span style="color:var(--acc);font-size:12px">· administrador</span>' : ''}<small>Usuário: ${esc(u.login || '')} · pasta Fotos / ${esc(u.folder || '')}</small></div></div>
+    <div class="prow"><div class="tx">Trocar minha senha</div><button class="chip" data-user="mypass">Trocar</button></div>
+    <div class="prow">${ic('logout')}<div class="tx">Sair<small>Pede usuário e senha de novo neste aparelho</small></div><button class="chip" data-act="logout">Sair</button></div>
+  </div>`;
+}
+async function usersPanel() {
+  let us = [];
+  try { us = (await api('users')).users; } catch { return ''; }
+  return `<div class="panel"><h3>Usuários</h3>
+    ${us.map(u => `<div class="prow">${ic('phone')}<div class="tx">${esc(u.name)}${u.admin ? ' <span style="color:var(--acc);font-size:12px">· administrador</span>' : ''}<small>${esc(u.login)} · ${plural(u.n, 'item', 'itens')} · ${bytes(u.bytes)}</small></div>
+      <button class="chip" data-user="reset" data-id="${u.id}">Senha</button>${u.admin ? '' : `<button class="chip danger" data-user="delete" data-id="${u.id}">Apagar</button>`}</div>`).join('')}
+    <div class="prow"><div class="tx"><small>Cada pessoa vê só as próprias fotos. As fotos dela ficam em Fotos / Nome.</small></div><button class="chip acc" data-user="new">${ic('plus')}Novo usuário</button></div>
+  </div>`;
+}
+function formSheet(title, fields, okLabel) {
+  return new Promise(res => {
+    let done = false;
+    sheet(`<h3>${esc(title)}</h3>${fields.map((f, i) => `<label style="display:block;color:var(--mut);font-size:13px;margin:10px 0 6px">${esc(f.label)}</label><input class="field" data-f="${i}" type="${f.type || 'text'}" autocomplete="off" autocapitalize="${f.caps || 'sentences'}" value="${esc(f.value || '')}">`).join('')}
+      <div class="err" style="color:var(--red);min-height:20px;margin-top:8px"></div><div class="acts"><button class="btn sec" data-no>Cancelar</button><button class="btn pri" data-ok>${esc(okLabel)}</button></div>`, (el, close) => {
+      setTimeout(() => el.querySelector('input').focus(), 60);
+      el.querySelector('[data-no]').onclick = () => { done = true; close(); res(null); };
+      const ok = async () => {
+        const vals = $$('input', el).map(i => i.value);
+        try { await fields.onOk(vals); done = true; close(); res(vals); }
+        catch (err) { el.querySelector('.err').textContent = err.message; }
+      };
+      el.querySelector('[data-ok]').onclick = ok;
+      el.addEventListener('keydown', e => { if (e.key === 'Enter') ok(); });
+      const obs = new MutationObserver(() => { if (!el.isConnected) { obs.disconnect(); if (!done) res(null); } });
+      obs.observe(document.body, { childList: true });
+    });
+  });
+}
+async function userAction(kind, id) {
+  if (kind === 'new') {
+    const f = [{ label: 'Nome (aparece no app e vira a pasta dela)' }, { label: 'Usuário (para entrar)', caps: 'none' }, { label: 'Senha', type: 'password' }];
+    f.onOk = ([name, login, password]) => api('users', { body: { name, login: login || name, password } });
+    if (await formSheet('Novo usuário', f, 'Criar')) toast('Usuário criado');
+  } else if (kind === 'reset') {
+    const f = [{ label: 'Senha nova', type: 'password' }];
+    f.onOk = ([password]) => api('users/' + id, { method: 'PATCH', body: { password } });
+    if (await formSheet('Redefinir a senha', f, 'Salvar')) toast('Senha trocada');
+  } else if (kind === 'mypass') {
+    const f = [{ label: 'Senha atual', type: 'password' }, { label: 'Senha nova', type: 'password' }];
+    f.onOk = ([current, password]) => api('me/password', { body: { current, password } });
+    if (await formSheet('Trocar minha senha', f, 'Salvar')) toast('Senha trocada');
+  } else if (kind === 'delete') {
+    const files = await new Promise(res => {
+      sheet(`<h3>Apagar este usuário?</h3><p>Ele não consegue mais entrar. E as fotos dele?</p>
+        <button class="opt" data-k="keep"><span class="cv">${ic('folder')}</span><span>Manter as fotos<br><small style="color:var(--mut)">Ficam com você (administrador)</small></span></button>
+        <button class="opt" data-k="del"><span class="cv" style="color:var(--red)">${ic('trash')}</span><span style="color:var(--red)">Apagar as fotos também<br><small style="color:var(--mut)">Some tudo da pasta dele. Não dá para desfazer.</small></span></button>`, (el, close) => {
+        el.onclick = e => { const o = e.target.closest('[data-k]'); if (o) { close(); res(o.dataset.k); } };
+        const obs = new MutationObserver(() => { if (!el.isConnected) { obs.disconnect(); res(null); } });
+        obs.observe(document.body, { childList: true });
+      });
+    });
+    if (!files) return;
+    await api(`users/${id}${files === 'del' ? '?files=1' : ''}`, { method: 'DELETE' });
+    toast('Usuário apagado');
+  }
 }
 function backupPanel() {
   let st;
@@ -709,7 +779,7 @@ document.addEventListener('click', async e => {
       case 'empty-trash':
         if (await confirmSheet('Esvaziar a lixeira?', 'Os arquivos são apagados de vez do Umbrel. Não dá para desfazer.', 'Apagar tudo', true)) { const r = await api('empty-trash', { body: {} }); toast(plural(r.n, 'item apagado', 'itens apagados')); render(); }
         break;
-      case 'logout': await api('logout', { body: {} }); location.reload(); break;
+      case 'logout': await api('logout', { body: {} }); if (N && N.setToken) N.setToken(''); location.reload(); break;
       case 'perm': N && N.requestPermission(); break;
       case 'backup-now': N && N.backupNow(); toast('Backup iniciado'); break;
       case 'save-conn': N && N.setConfig(JSON.stringify({ home: $('#cf-home').value, remote: $('#cf-remote').value })); toast('Endereços salvos'); break;
@@ -1197,18 +1267,30 @@ window.__lumenUploaded = () => refresh(true);
 window.__lumenOnline = () => refresh(false);
 
 // ---------------- login ----------------
-function showLogin() {
+function showLogin(setup) {
   if ($('.login')) return;
-  app.innerHTML = `<div class="login"><form>${LOGO}<h1>Lumen</h1><input class="field" type="password" placeholder="Senha" autocomplete="current-password"><div class="err"></div><button class="btn pri" style="width:100%">Entrar</button></form></div>`;
+  app.innerHTML = setup
+    ? `<div class="login"><form>${LOGO}<h1>Bem-vindo ao Lumen</h1><p style="color:var(--mut);margin:-12px 0 18px">Crie a conta do administrador. Depois você cria os outros usuários em Ajustes.</p>
+        <input class="field" name="name" placeholder="Seu nome" autocomplete="name"><input class="field" name="login" placeholder="Usuário (para entrar)" autocapitalize="none" autocomplete="username">
+        <input class="field" name="password" type="password" placeholder="Senha" autocomplete="new-password"><input class="field" name="password2" type="password" placeholder="Repita a senha" autocomplete="new-password">
+        <div class="err"></div><button class="btn pri" style="width:100%">Criar e entrar</button></form></div>`
+    : `<div class="login"><form>${LOGO}<h1>Lumen</h1><input class="field" name="login" placeholder="Usuário" autocapitalize="none" autocomplete="username">
+        <input class="field" name="password" type="password" placeholder="Senha" autocomplete="current-password"><div class="err"></div><button class="btn pri" style="width:100%">Entrar</button></form></div>`;
   const f = $('.login form');
+  const v = n => (f.querySelector(`[name="${n}"]`) || {}).value || '';
   f.onsubmit = async e => {
     e.preventDefault();
+    const btn = f.querySelector('button'); btn.disabled = true;
     try {
-      const r = await api('login', { body: { password: f.querySelector('input').value }, noLogin: true });
+      if (setup && v('password') !== v('password2')) throw new Error('As senhas não são iguais');
+      const r = setup
+        ? await api('setup', { body: { name: v('name'), login: v('login') || v('name'), password: v('password') }, noLogin: true })
+        : await api('login', { body: { login: v('login'), password: v('password') }, noLogin: true });
       if (N && N.setToken) N.setToken(r.token);
       app.innerHTML = '';
+      S.loaded = false;
       start();
-    } catch (err) { f.querySelector('.err').textContent = err.message; }
+    } catch (err) { f.querySelector('.err').textContent = err.message; btn.disabled = false; }
   };
   setTimeout(() => f.querySelector('input').focus(), 50);
 }
@@ -1216,8 +1298,9 @@ function showLogin() {
 async function start() {
   try {
     const a = await api('auth', { noLogin: true });
-    S.need = a.need;
-    if (a.need && !a.ok) return showLogin();
+    S.need = true;
+    S.me = a.user;
+    if (!a.ok) return showLogin(a.setup);
     history.replaceState(Object.assign({}, history.state, { root: 1 }), '');
     await render();
     api('stats').then(s => { S.stats = s; }).catch(() => { });

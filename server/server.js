@@ -14,7 +14,6 @@ const Busboy = require('busboy');
 const PORT = +process.env.PORT || 4700;
 const PHOTOS = path.resolve(process.env.PHOTOS_DIR || './fotos');
 const DATA = path.resolve(process.env.DATA_DIR || './data');
-const PASSWORD = process.env.APP_PASSWORD || '';
 const TZ = process.env.TZ || 'America/Sao_Paulo';
 const TRASH_DAYS = +process.env.TRASH_DAYS || 30;
 const SCAN_MIN = +process.env.SCAN_INTERVAL_MIN || 30;
@@ -71,7 +70,17 @@ CREATE TABLE IF NOT EXISTS albums(id INTEGER PRIMARY KEY, name TEXT NOT NULL, cr
 CREATE TABLE IF NOT EXISTS album_items(album INTEGER, media INTEGER, added INTEGER, PRIMARY KEY(album, media));
 CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, created INTEGER, agent TEXT);
 CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT);
+CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, name TEXT NOT NULL, login TEXT UNIQUE NOT NULL, pass TEXT NOT NULL,
+  folder TEXT UNIQUE NOT NULL COLLATE NOCASE, admin INTEGER DEFAULT 0, created INTEGER);
 `);
+// colunas novas em bancos antigos
+function addCol(table, col, type) {
+  if (!db.prepare(`PRAGMA table_info(${table})`).all().some(c => c.name === col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${type}`);
+}
+addCol('media', 'owner', 'INTEGER');
+addCol('albums', 'owner', 'INTEGER');
+addCol('sessions', 'user', 'INTEGER');
+db.exec(`CREATE INDEX IF NOT EXISTS media_owner ON media(owner, taken); DELETE FROM sessions WHERE user IS NULL;`);
 const q = {};
 function st(sql) { return q[sql] || (q[sql] = db.prepare(sql)); }
 let rev = Date.now();
@@ -288,8 +297,8 @@ async function pump() {
 let scanning = false, lastScan = 0;
 function insertFile(r, statInfo, extra = {}) {
   const name = path.basename(r);
-  const res = st(`INSERT INTO media(path,name,kind,size,mtime,taken,added,state,device,hint,hash) VALUES(?,?,?,?,?,?,?,0,?,?,?)`)
-    .run(r, name, kindOf(name), statInfo.size, Math.round(statInfo.mtimeMs), extra.taken || nameDate(name) || toWall(statInfo.mtimeMs), Date.now(), extra.device || null, extra.hint || null, extra.hash || null);
+  const res = st(`INSERT INTO media(path,name,kind,size,mtime,taken,added,state,device,hint,hash,owner) VALUES(?,?,?,?,?,?,?,0,?,?,?,?)`)
+    .run(r, name, kindOf(name), statInfo.size, Math.round(statInfo.mtimeMs), extra.taken || nameDate(name) || toWall(statInfo.mtimeMs), Date.now(), extra.device || null, extra.hint || null, extra.hash || null, extra.owner || ownerOf(r));
   bump();
   return Number(res.lastInsertRowid);
 }
@@ -402,16 +411,16 @@ function monthDir(base, wall) {
  * opts: { name, hint (ms UTC), device, folder: [...] }
  */
 async function acceptFile(tmp, hash, size, opts) {
-  const dup = st('SELECT id, trashed FROM media WHERE hash=? LIMIT 1').get(hash);
+  const dup = st('SELECT id, trashed FROM media WHERE hash=? AND owner=? LIMIT 1').get(hash, opts.user.id);
   if (dup) { await fsp.unlink(tmp).catch(() => { }); return { id: dup.id, dup: true }; }
   const name = safeName(opts.name);
   if (kindOf(name) < 0) { await fsp.unlink(tmp).catch(() => { }); throw httpErr(415, 'Esse tipo de arquivo não é foto nem vídeo'); }
   const wall = opts.hint ? toWall(opts.hint) : (nameDate(name) || toWall(Date.now()));
-  const dest = await uniquePath(monthDir(opts.folder, wall), name);
+  const dest = await uniquePath(monthDir([opts.user.folder, ...opts.folder], wall), name);
   await moveFile(tmp, dest);
   if (opts.hint) { const t = new Date(opts.hint); await fsp.utimes(dest, t, t).catch(() => { }); }
   const s = await fsp.stat(dest);
-  const id = insertFile(rel(dest), s, { hint: opts.hint, device: opts.device, hash, taken: wall });
+  const id = insertFile(rel(dest), s, { hint: opts.hint, device: opts.device, hash, taken: wall, owner: opts.user.id });
   ensure(id).then(() => bump());
   return { id, dup: false };
 }
@@ -433,7 +442,36 @@ function receiveRaw(req) {
   });
 }
 
-// ---------------- sessão ----------------
+// ---------------- usuários e sessão ----------------
+// Cada usuário tem uma pasta própria dentro de Fotos (Fotos/<Nome>) e só vê o que é dele.
+// Arquivos fora das pastas de usuário ficam com o administrador.
+let usersByFolder = new Map(), adminId = null;
+function loadUsers() {
+  const us = st('SELECT * FROM users').all();
+  usersByFolder = new Map(us.map(u => [u.folder.toLowerCase(), u]));
+  const a = us.find(u => u.admin);
+  adminId = a ? a.id : null;
+  if (adminId) {
+    st('UPDATE media SET owner=? WHERE owner IS NULL').run(adminId);
+    st('UPDATE albums SET owner=? WHERE owner IS NULL').run(adminId);
+  }
+}
+function ownerOf(r) {
+  let p = r.startsWith('.lixeira/') ? r.slice(9) : r;
+  const i = p.indexOf('/');
+  const u = i > 0 ? usersByFolder.get(p.slice(0, i).toLowerCase()) : null;
+  return u ? u.id : adminId;
+}
+function hashPass(pw) {
+  const salt = crypto.randomBytes(16);
+  return salt.toString('hex') + ':' + crypto.scryptSync(String(pw), salt, 32).toString('hex');
+}
+function checkPass(pw, stored) {
+  const [s, h] = String(stored || '').split(':');
+  if (!s || !h) return false;
+  const x = crypto.scryptSync(String(pw), Buffer.from(s, 'hex'), 32), y = Buffer.from(h, 'hex');
+  return x.length === y.length && crypto.timingSafeEqual(x, y);
+}
 function cookies(req) {
   const o = {};
   for (const p of (req.headers.cookie || '').split(';')) { const i = p.indexOf('='); if (i > 0) o[p.slice(0, i).trim()] = decodeURIComponent(p.slice(i + 1).trim()); }
@@ -444,14 +482,40 @@ function tokenOf(req, url) {
   if (a.startsWith('Bearer ')) return a.slice(7).trim();
   return cookies(req).lumen || url.searchParams.get('k') || '';
 }
-function authed(req, url) {
-  if (!PASSWORD) return true;
+function userOf(req, url) {
   const t = tokenOf(req, url);
-  return !!(t && st('SELECT 1 FROM sessions WHERE token=?').get(t));
+  if (!t) return null;
+  return st('SELECT u.* FROM sessions s JOIN users u ON u.id=s.user WHERE s.token=?').get(t) || null;
 }
-function safeEq(a, b) {
-  const x = Buffer.from(String(a)), y = Buffer.from(String(b));
-  return x.length === y.length && crypto.timingSafeEqual(x, y);
+function publicUser(u) { return u && { id: u.id, name: u.name, login: u.login, admin: !!u.admin, folder: u.folder }; }
+function newSession(res, req, user) {
+  const t = crypto.randomBytes(24).toString('base64url');
+  st('INSERT INTO sessions(token,created,agent,user) VALUES(?,?,?,?)').run(t, Date.now(), String(req.headers['user-agent'] || '').slice(0, 200), user.id);
+  send(res, 200, { ok: true, token: t, user: publicUser(user) }, { 'Set-Cookie': `lumen=${t}; Path=/; Max-Age=315360000; HttpOnly; SameSite=Lax` });
+}
+function cleanLogin(s) { return String(s || '').trim().toLowerCase().replace(/\s+/g, '.').replace(/[^a-z0-9._-]/g, '').slice(0, 40); }
+function folderFor(name) {
+  let f = safeName(String(name || '').trim()).replace(/[\/\\]/g, '_').slice(0, 60) || 'Usuario';
+  let k = f, i = 2;
+  while (st('SELECT 1 FROM users WHERE folder=? COLLATE NOCASE').get(k)) k = `${f} ${i++}`;
+  return k;
+}
+function createUser({ name, login, password }, admin) {
+  name = String(name || '').trim().slice(0, 60);
+  login = cleanLogin(login || name);
+  if (!name) throw httpErr(400, 'Escreva o nome');
+  if (!login) throw httpErr(400, 'Escreva o usuário');
+  if (String(password || '').length < 4) throw httpErr(400, 'A senha precisa ter pelo menos 4 caracteres');
+  if (st('SELECT 1 FROM users WHERE login=?').get(login)) throw httpErr(409, 'Já existe alguém com esse usuário');
+  const folder = folderFor(name);
+  const id = Number(st('INSERT INTO users(name,login,pass,folder,admin,created) VALUES(?,?,?,?,?,?)').run(name, login, hashPass(password), folder, admin ? 1 : 0, Date.now()).lastInsertRowid);
+  fs.mkdirSync(path.join(PHOTOS, folder), { recursive: true });
+  loadUsers();
+  // fotos que já estavam numa pasta com esse nome passam a ser dele
+  const like = folder.replace(/[\\%_]/g, '\\$&');
+  st(`UPDATE media SET owner=? WHERE path LIKE ? ESCAPE '\\' OR trash_from LIKE ? ESCAPE '\\'`).run(id, like + '/%', like + '/%');
+  bump();
+  return st('SELECT * FROM users WHERE id=?').get(id);
 }
 
 // ---------------- HTTP ----------------
@@ -497,12 +561,6 @@ async function sendFile(req, res, file, type, extra = {}) {
   rs.pipe(res);
 }
 
-function rowById(id) {
-  const r = st('SELECT * FROM media WHERE id=?').get(+id);
-  if (!r) throw httpErr(404, 'não encontrado');
-  return r;
-}
-
 async function makePreview(row) {
   const pp = previewPath(row.id);
   try { await fsp.access(pp); return pp; } catch { }
@@ -543,45 +601,136 @@ function route(method, pattern, fn, open = false) {
   routes.push({ method, re, keys, fn, open });
 }
 
-route('GET', '/api/auth', (req, res, p, url) => send(res, 200, { need: !!PASSWORD, ok: authed(req, url) }), true);
+function rowById(id, user) {
+  const r = st('SELECT * FROM media WHERE id=? AND owner=?').get(+id, user.id);
+  if (!r) throw httpErr(404, 'não encontrado');
+  return r;
+}
+function own(user, list) { return list.filter(id => st('SELECT 1 FROM media WHERE id=? AND owner=?').get(id, user.id)); }
+function ownAlbum(user, id) {
+  const a = st('SELECT * FROM albums WHERE id=? AND owner=?').get(+id, user.id);
+  if (!a) throw httpErr(404, 'álbum não existe');
+  return a;
+}
+/** caminho mostrado ao usuário: sem a pasta dele na frente */
+function showPath(user, p) { return p.startsWith(user.folder + '/') ? p.slice(user.folder.length + 1) : p; }
+function adminOnly(user) { if (!user.admin) throw httpErr(403, 'Só o administrador pode fazer isso'); }
+let loginFails = 0;
+
+route('GET', '/api/auth', (req, res, p, url) => {
+  const u = userOf(req, url);
+  send(res, 200, { need: true, setup: !st('SELECT 1 FROM users LIMIT 1').get(), ok: !!u, user: publicUser(u) });
+}, true);
+// primeira vez: cria o administrador
+route('POST', '/api/setup', async (req, res) => {
+  if (st('SELECT 1 FROM users LIMIT 1').get()) throw httpErr(409, 'O administrador já foi criado');
+  const u = createUser(await readJson(req), true);
+  newSession(res, req, u);
+}, true);
 route('POST', '/api/login', async (req, res) => {
   const b = await readJson(req);
-  if (PASSWORD && !safeEq(b.password || '', PASSWORD)) { await new Promise(r => setTimeout(r, 700)); throw httpErr(401, 'Senha errada'); }
-  const t = crypto.randomBytes(24).toString('base64url');
-  st('INSERT INTO sessions(token,created,agent) VALUES(?,?,?)').run(t, Date.now(), String(req.headers['user-agent'] || '').slice(0, 200));
-  send(res, 200, { ok: true, token: t }, { 'Set-Cookie': `lumen=${t}; Path=/; Max-Age=315360000; HttpOnly; SameSite=Lax` });
+  const u = st('SELECT * FROM users WHERE login=?').get(cleanLogin(b.login));
+  if (!u || !checkPass(b.password || '', u.pass)) {
+    loginFails++;
+    await new Promise(r => setTimeout(r, Math.min(5000, 600 + loginFails * 200)));
+    throw httpErr(401, 'Usuário ou senha errados');
+  }
+  loginFails = 0;
+  newSession(res, req, u);
 }, true);
 route('POST', '/api/logout', (req, res, p, url) => {
   st('DELETE FROM sessions WHERE token=?').run(tokenOf(req, url));
   send(res, 200, { ok: true }, { 'Set-Cookie': 'lumen=; Path=/; Max-Age=0' });
 });
+route('POST', '/api/me/password', async (req, res) => {
+  const b = await readJson(req);
+  if (!checkPass(b.current || '', req.user.pass)) throw httpErr(401, 'A senha atual está errada');
+  if (String(b.password || '').length < 4) throw httpErr(400, 'A senha nova precisa ter pelo menos 4 caracteres');
+  st('UPDATE users SET pass=? WHERE id=?').run(hashPass(b.password), req.user.id);
+  send(res, 200, { ok: true });
+});
+
+// administração de usuários
+route('GET', '/api/users', (req, res) => {
+  adminOnly(req.user);
+  const us = st(`SELECT u.id,u.name,u.login,u.folder,u.admin,u.created,
+     (SELECT COUNT(*) FROM media m WHERE m.owner=u.id AND m.trashed IS NULL) n,
+     (SELECT IFNULL(SUM(size),0) FROM media m WHERE m.owner=u.id) bytes,
+     (SELECT MAX(created) FROM sessions s WHERE s.user=u.id) seen
+     FROM users u ORDER BY u.admin DESC, u.name`).all();
+  send(res, 200, { users: us.map(u => Object.assign(u, { admin: !!u.admin })) });
+});
+route('POST', '/api/users', async (req, res) => {
+  adminOnly(req.user);
+  const u = createUser(await readJson(req), false);
+  send(res, 200, { ok: true, user: publicUser(u) });
+});
+route('PATCH', '/api/users/:id', async (req, res, p) => {
+  adminOnly(req.user);
+  const b = await readJson(req);
+  const u = st('SELECT * FROM users WHERE id=?').get(+p.id);
+  if (!u) throw httpErr(404, 'usuário não existe');
+  if (b.name != null && String(b.name).trim()) st('UPDATE users SET name=? WHERE id=?').run(String(b.name).trim().slice(0, 60), u.id);
+  if (b.password != null) {
+    if (String(b.password).length < 4) throw httpErr(400, 'A senha precisa ter pelo menos 4 caracteres');
+    st('UPDATE users SET pass=? WHERE id=?').run(hashPass(b.password), u.id);
+    st('DELETE FROM sessions WHERE user=? AND token<>?').run(u.id, tokenOf(req, new URL(req.url, 'http://x')));
+  }
+  loadUsers();
+  send(res, 200, { ok: true });
+});
+route('DELETE', '/api/users/:id', async (req, res, p, url) => {
+  adminOnly(req.user);
+  const u = st('SELECT * FROM users WHERE id=?').get(+p.id);
+  if (!u) throw httpErr(404, 'usuário não existe');
+  if (u.admin) throw httpErr(400, 'O administrador não pode ser apagado');
+  const withFiles = url.searchParams.get('files') === '1';
+  if (withFiles) {
+    for (const r of st('SELECT id FROM media WHERE owner=?').all(u.id)) removeRow(r.id);
+    await fsp.rm(path.join(PHOTOS, u.folder), { recursive: true, force: true });
+    await fsp.rm(path.join(TRASH_DIR, u.folder), { recursive: true, force: true });
+  } else {
+    st('UPDATE media SET owner=? WHERE owner=?').run(adminId, u.id);
+  }
+  for (const a of st('SELECT id FROM albums WHERE owner=?').all(u.id)) st('DELETE FROM album_items WHERE album=?').run(a.id);
+  st('DELETE FROM albums WHERE owner=?').run(u.id);
+  st('DELETE FROM sessions WHERE user=?').run(u.id);
+  st('DELETE FROM users WHERE id=?').run(u.id);
+  loadUsers();
+  bump();
+  send(res, 200, { ok: true });
+});
 
 route('GET', '/api/media', (req, res, p, url) => {
-  const sp = url.searchParams;
+  const sp = url.searchParams, U = req.user.id;
   let rows;
-  if (sp.get('trash') === '1') rows = st(`SELECT ${listCols},trashed FROM media WHERE trashed IS NOT NULL ORDER BY trashed DESC`).all();
-  else if (sp.get('album')) rows = st(`SELECT ${listCols.split(',').map(c => 'm.' + c).join(',')} FROM album_items a JOIN media m ON m.id=a.media WHERE a.album=? AND m.trashed IS NULL ORDER BY m.taken DESC`).all(+sp.get('album'));
+  if (sp.get('trash') === '1') rows = st(`SELECT ${listCols},trashed FROM media WHERE owner=? AND trashed IS NOT NULL ORDER BY trashed DESC`).all(U);
+  else if (sp.get('album')) {
+    ownAlbum(req.user, sp.get('album'));
+    rows = st(`SELECT ${listCols.split(',').map(c => 'm.' + c).join(',')} FROM album_items a JOIN media m ON m.id=a.media WHERE a.album=? AND m.owner=? AND m.trashed IS NULL ORDER BY m.taken DESC`).all(+sp.get('album'), U);
+  }
   else if (sp.get('folder') != null) {
     const f = sp.get('folder');
-    rows = st(`SELECT ${listCols},path FROM media WHERE trashed IS NULL AND path LIKE ? ESCAPE '\\' ORDER BY taken DESC`).all(f.replace(/[\\%_]/g, '\\$&') + '/%')
+    rows = st(`SELECT ${listCols},path FROM media WHERE owner=? AND trashed IS NULL AND path LIKE ? ESCAPE '\\' ORDER BY taken DESC`).all(U, f.replace(/[\\%_]/g, '\\$&') + '/%')
       .filter(r => r.path.slice(f.length + 1).indexOf('/') < 0);
+    if (f === '') rows = st(`SELECT ${listCols},path FROM media WHERE owner=? AND trashed IS NULL AND instr(path,'/')=0 ORDER BY taken DESC`).all(U);
   }
-  else rows = st(`SELECT ${listCols} FROM media WHERE trashed IS NULL ORDER BY taken DESC, id DESC`).all();
+  else rows = st(`SELECT ${listCols} FROM media WHERE owner=? AND trashed IS NULL ORDER BY taken DESC, id DESC`).all(U);
   const items = compact(rows);
   if (sp.get('trash') === '1') rows.forEach((r, i) => items[i].push(r.trashed));
   send(res, 200, { rev, items });
 });
 route('GET', '/api/media/:id', (req, res, p) => {
-  const r = rowById(p.id);
-  const albums = st('SELECT a.id,a.name FROM album_items i JOIN albums a ON a.id=i.album WHERE i.media=?').all(r.id);
+  const r = rowById(p.id, req.user);
+  const albums = st('SELECT a.id,a.name FROM album_items i JOIN albums a ON a.id=i.album WHERE i.media=? AND a.owner=?').all(r.id, req.user.id);
   send(res, 200, {
-    id: r.id, name: r.name, path: r.trash_from || r.path, kind: r.kind, size: r.size, taken: r.taken, width: r.width, height: r.height,
+    id: r.id, name: r.name, path: showPath(req.user, r.trash_from || r.path), kind: r.kind, size: r.size, taken: r.taken, width: r.width, height: r.height,
     duration: r.duration, camera: r.camera, lat: r.lat, lon: r.lon, fav: !!r.fav, trashed: r.trashed, device: r.device, added: r.added,
     state: r.state, albums, browser: BROWSER_IMG.has(path.extname(r.name).toLowerCase()),
   });
 });
 route('GET', '/api/thumb/:id', async (req, res, p) => {
-  let r = rowById(p.id);
+  let r = rowById(p.id, req.user);
   if (r.state === 0) r = await ensure(r.id);
   const tp = thumbPath(r.id);
   if (!fs.existsSync(tp)) {
@@ -591,13 +740,13 @@ route('GET', '/api/thumb/:id', async (req, res, p) => {
   return sendFile(req, res, tp, 'image/webp', { 'Cache-Control': 'private, max-age=31536000, immutable' });
 });
 route('GET', '/api/preview/:id', async (req, res, p) => {
-  let r = rowById(p.id);
+  const r = rowById(p.id, req.user);
   if (r.kind === 0 && r.name.toLowerCase().endsWith('.gif')) return sendFile(req, res, abs(r.path), 'image/gif', { 'Cache-Control': 'private, max-age=86400' });
   const pp = await makePreview(r);
   return sendFile(req, res, pp, 'image/jpeg', { 'Cache-Control': 'private, max-age=31536000, immutable' });
 });
 route('GET', '/api/original/:id', (req, res, p, url) => {
-  const r = rowById(p.id);
+  const r = rowById(p.id, req.user);
   const ext = path.extname(r.name).toLowerCase();
   const h = { 'Cache-Control': 'private, max-age=86400' };
   if (url.searchParams.get('dl')) h['Content-Disposition'] = `attachment; filename*=UTF-8''${encodeURIComponent(r.name)}`;
@@ -605,16 +754,16 @@ route('GET', '/api/original/:id', (req, res, p, url) => {
 });
 route('POST', '/api/fav', async (req, res) => {
   const b = await readJson(req);
-  const list = ids(b);
+  const list = own(req.user, ids(b));
   for (const id of list) st('UPDATE media SET fav=? WHERE id=?').run(b.fav ? 1 : 0, id);
   bump();
   send(res, 200, { ok: true, n: list.length });
 });
-route('POST', '/api/trash', async (req, res) => send(res, 200, { ok: true, n: await trash(ids(await readJson(req))) }));
-route('POST', '/api/restore', async (req, res) => send(res, 200, { ok: true, n: await restore(ids(await readJson(req))) }));
-route('POST', '/api/purge', async (req, res) => send(res, 200, { ok: true, n: await purge(ids(await readJson(req))) }));
+route('POST', '/api/trash', async (req, res) => send(res, 200, { ok: true, n: await trash(own(req.user, ids(await readJson(req)))) }));
+route('POST', '/api/restore', async (req, res) => send(res, 200, { ok: true, n: await restore(own(req.user, ids(await readJson(req)))) }));
+route('POST', '/api/purge', async (req, res) => send(res, 200, { ok: true, n: await purge(own(req.user, ids(await readJson(req)))) }));
 route('POST', '/api/empty-trash', async (req, res) => {
-  const all = st('SELECT id FROM media WHERE trashed IS NOT NULL').all().map(r => r.id);
+  const all = st('SELECT id FROM media WHERE owner=? AND trashed IS NOT NULL').all(req.user.id).map(r => r.id);
   send(res, 200, { ok: true, n: await purge(all) });
 });
 
@@ -625,61 +774,64 @@ route('GET', '/api/search', (req, res, p, url) => {
   const where = words.map(() => `(path LIKE ? ESCAPE '\\' OR IFNULL(camera,'') LIKE ? ESCAPE '\\' OR IFNULL(device,'') LIKE ? ESCAPE '\\')`).join(' AND ');
   const args = [];
   for (const w of words) { const x = '%' + w.replace(/[\\%_]/g, '\\$&') + '%'; args.push(x, x, x); }
-  const rows = db.prepare(`SELECT ${listCols} FROM media WHERE trashed IS NULL AND ${where} ORDER BY taken DESC LIMIT 5000`).all(...args);
+  const rows = db.prepare(`SELECT ${listCols} FROM media WHERE owner=? AND trashed IS NULL AND ${where} ORDER BY taken DESC LIMIT 5000`).all(req.user.id, ...args);
   send(res, 200, { items: compact(rows) });
 });
 
 route('GET', '/api/folders', (req, res) => {
-  const rows = st('SELECT id, path, taken FROM media WHERE trashed IS NULL ORDER BY taken DESC').all();
+  const rows = st('SELECT id, path, taken FROM media WHERE owner=? AND trashed IS NULL ORDER BY taken DESC').all(req.user.id);
   const map = new Map();
   for (const r of rows) {
     const i = r.path.lastIndexOf('/');
     const f = i < 0 ? '' : r.path.slice(0, i);
     let o = map.get(f);
-    if (!o) map.set(f, o = { path: f, count: 0, cover: r.id, latest: r.taken });
+    if (!o) map.set(f, o = { path: f, label: f === req.user.folder ? '' : showPath(req.user, f), count: 0, cover: r.id, latest: r.taken });
     o.count++;
   }
-  send(res, 200, { folders: [...map.values()].sort((a, b) => a.path.localeCompare(b.path, 'pt-BR', { numeric: true })) });
+  send(res, 200, { folders: [...map.values()].sort((a, b) => a.label.localeCompare(b.label, 'pt-BR', { numeric: true })) });
 });
 
 route('GET', '/api/albums', (req, res) => {
   const rows = st(`SELECT a.id,a.name,a.created,a.cover,
      (SELECT COUNT(*) FROM album_items i JOIN media m ON m.id=i.media WHERE i.album=a.id AND m.trashed IS NULL) AS count,
      (SELECT m.id FROM album_items i JOIN media m ON m.id=i.media WHERE i.album=a.id AND m.trashed IS NULL ORDER BY m.taken DESC LIMIT 1) AS latest
-     FROM albums a ORDER BY a.created DESC`).all();
+     FROM albums a WHERE a.owner=? ORDER BY a.created DESC`).all(req.user.id);
   send(res, 200, { albums: rows.map(r => ({ id: r.id, name: r.name, count: r.count, cover: r.cover || r.latest || null })) });
 });
 route('POST', '/api/albums', async (req, res) => {
   const b = await readJson(req);
   const name = String(b.name || '').trim().slice(0, 120) || 'Álbum sem nome';
-  const id = Number(st('INSERT INTO albums(name,created) VALUES(?,?)').run(name, Date.now()).lastInsertRowid);
-  for (const m of ids(b)) st('INSERT OR IGNORE INTO album_items(album,media,added) VALUES(?,?,?)').run(id, m, Date.now());
+  const id = Number(st('INSERT INTO albums(name,created,owner) VALUES(?,?,?)').run(name, Date.now(), req.user.id).lastInsertRowid);
+  for (const m of own(req.user, ids(b))) st('INSERT OR IGNORE INTO album_items(album,media,added) VALUES(?,?,?)').run(id, m, Date.now());
   bump();
   send(res, 200, { ok: true, id });
 });
 route('PATCH', '/api/albums/:id', async (req, res, p) => {
+  const a = ownAlbum(req.user, p.id);
   const b = await readJson(req);
-  if (b.name != null) st('UPDATE albums SET name=? WHERE id=?').run(String(b.name).trim().slice(0, 120) || 'Álbum sem nome', +p.id);
-  if (b.cover !== undefined) st('UPDATE albums SET cover=? WHERE id=?').run(b.cover == null ? null : +b.cover, +p.id);
+  if (b.name != null) st('UPDATE albums SET name=? WHERE id=?').run(String(b.name).trim().slice(0, 120) || 'Álbum sem nome', a.id);
+  if (b.cover !== undefined) st('UPDATE albums SET cover=? WHERE id=?').run(b.cover == null ? null : (own(req.user, [+b.cover])[0] || null), a.id);
   bump();
   send(res, 200, { ok: true });
 });
 route('DELETE', '/api/albums/:id', (req, res, p) => {
-  st('DELETE FROM album_items WHERE album=?').run(+p.id);
-  st('DELETE FROM albums WHERE id=?').run(+p.id);
+  const a = ownAlbum(req.user, p.id);
+  st('DELETE FROM album_items WHERE album=?').run(a.id);
+  st('DELETE FROM albums WHERE id=?').run(a.id);
   bump();
   send(res, 200, { ok: true });
 });
 route('POST', '/api/albums/:id/add', async (req, res, p) => {
-  if (!st('SELECT 1 FROM albums WHERE id=?').get(+p.id)) throw httpErr(404, 'álbum não existe');
-  const list = ids(await readJson(req));
-  for (const m of list) st('INSERT OR IGNORE INTO album_items(album,media,added) VALUES(?,?,?)').run(+p.id, m, Date.now());
+  const a = ownAlbum(req.user, p.id);
+  const list = own(req.user, ids(await readJson(req)));
+  for (const m of list) st('INSERT OR IGNORE INTO album_items(album,media,added) VALUES(?,?,?)').run(a.id, m, Date.now());
   bump();
   send(res, 200, { ok: true, n: list.length });
 });
 route('POST', '/api/albums/:id/remove', async (req, res, p) => {
+  const a = ownAlbum(req.user, p.id);
   const list = ids(await readJson(req));
-  for (const m of list) st('DELETE FROM album_items WHERE album=? AND media=?').run(+p.id, m);
+  for (const m of list) st('DELETE FROM album_items WHERE album=? AND media=?').run(a.id, m);
   bump();
   send(res, 200, { ok: true, n: list.length });
 });
@@ -702,7 +854,7 @@ route('POST', '/api/upload', (req, res) => new Promise((resolve, reject) => {
     const name = info.filename;
     jobs.push(done.then(async () => {
       const lm = +fields['lm:' + name] || +fields.lastModified || 0;
-      try { return Object.assign({ name }, await acceptFile(tmp, h.digest('hex'), size, { name, hint: lm > 0 ? lm : null, folder: ['Enviadas'] })); }
+      try { return Object.assign({ name }, await acceptFile(tmp, h.digest('hex'), size, { user: req.user, name, hint: lm > 0 ? lm : null, folder: ['Enviadas'] })); }
       catch (e) { return { name, error: e.message }; }
     }, (e) => { fsp.unlink(tmp).catch(() => { }); return { name, error: e.message }; }));
   });
@@ -721,24 +873,25 @@ route('PUT', '/api/backup', async (req, res) => {
   const hint = +req.headers['x-taken'] || 0;
   const want = String(req.headers['x-hash'] || '').toLowerCase();
   if (want) {
-    const dup = st('SELECT id FROM media WHERE hash=? LIMIT 1').get(want);
+    const dup = st('SELECT id FROM media WHERE hash=? AND owner=? LIMIT 1').get(want, req.user.id);
     if (dup) { req.resume(); return send(res, 200, { ok: true, id: dup.id, dup: true }); }
   }
   const { tmp, hash, size } = await receiveRaw(req);
   const expect = +req.headers['x-size'] || 0;
   if (expect && expect !== size) { await fsp.unlink(tmp).catch(() => { }); throw httpErr(400, 'arquivo chegou incompleto'); }
   if (want && want !== hash) { await fsp.unlink(tmp).catch(() => { }); throw httpErr(400, 'arquivo chegou diferente (hash não confere)'); }
-  const r = await acceptFile(tmp, hash, size, { name, hint: hint > 0 ? hint : null, device, folder: ['Celular', safeName(device)] });
+  const r = await acceptFile(tmp, hash, size, { user: req.user, name, hint: hint > 0 ? hint : null, device, folder: ['Celular', safeName(device)] });
   send(res, 200, Object.assign({ ok: true, hash }, r));
 });
 route('POST', '/api/check', async (req, res) => {
   const b = await readJson(req);
   const list = (Array.isArray(b.hashes) ? b.hashes : []).map(h => String(h).toLowerCase()).slice(0, 5000);
-  const have = list.filter(h => st('SELECT 1 FROM media WHERE hash=? LIMIT 1').get(h));
+  const have = list.filter(h => st('SELECT 1 FROM media WHERE hash=? AND owner=? LIMIT 1').get(h, req.user.id));
   send(res, 200, { have });
 });
 
 route('GET', '/api/stats', (req, res) => {
+  const U = req.user.id;
   const c = st(`SELECT
      SUM(CASE WHEN kind=0 AND trashed IS NULL THEN 1 ELSE 0 END) photos,
      SUM(CASE WHEN kind=1 AND trashed IS NULL THEN 1 ELSE 0 END) videos,
@@ -746,9 +899,9 @@ route('GET', '/api/stats', (req, res) => {
      SUM(CASE WHEN trashed IS NOT NULL THEN 1 ELSE 0 END) trash,
      SUM(CASE WHEN state=0 THEN 1 ELSE 0 END) pending,
      SUM(CASE WHEN state=-1 THEN 1 ELSE 0 END) failed
-     FROM media`).get();
-  const devices = st(`SELECT device, COUNT(*) n, MAX(added) last FROM media WHERE device IS NOT NULL GROUP BY device ORDER BY last DESC`).all();
-  send(res, 200, Object.assign({ rev, scanning, lastScan, trashDays: TRASH_DAYS, disk: diskInfo(), devices }, c));
+     FROM media WHERE owner=?`).get(U);
+  const devices = st(`SELECT device, COUNT(*) n, MAX(added) last FROM media WHERE owner=? AND device IS NOT NULL GROUP BY device ORDER BY last DESC`).all(U);
+  send(res, 200, Object.assign({ rev, scanning, lastScan, trashDays: TRASH_DAYS, disk: diskInfo(), devices, user: publicUser(req.user) }, c));
 });
 route('POST', '/api/rescan', (req, res) => { scan(); send(res, 200, { ok: true }); });
 
@@ -770,7 +923,10 @@ const server = http.createServer(async (req, res) => {
         if (r.method !== req.method) continue;
         const m = url.pathname.match(r.re);
         if (!m) continue;
-        if (!r.open && !authed(req, url)) { req.resume(); return send(res, 401, { error: 'login necessário' }); }
+        if (!r.open) {
+          req.user = userOf(req, url);
+          if (!req.user) { req.resume(); return send(res, 401, { error: 'login necessário' }); }
+        }
         const params = {};
         r.keys.forEach((k, i) => { params[k] = decodeURIComponent(m[i + 1]); });
         return await r.fn(req, res, params, url);
@@ -789,8 +945,9 @@ server.requestTimeout = 0; // vídeos grandes demoram para subir
 server.headersTimeout = 60000;
 server.keepAliveTimeout = 65000;
 
+loadUsers();
 server.listen(PORT, () => {
-  console.log(`Lumen rodando na porta ${PORT} — fotos em ${PHOTOS}, dados em ${DATA}${PASSWORD ? ' (com senha)' : ''}`);
+  console.log(`Lumen rodando na porta ${PORT} — fotos em ${PHOTOS}, dados em ${DATA}`);
   scan();
   autoEmptyTrash();
   setInterval(scan, SCAN_MIN * 60000);
