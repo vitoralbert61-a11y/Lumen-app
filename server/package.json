@@ -1,0 +1,18 @@
+{
+  "name": "lumen",
+  "version": "1.0.0",
+  "description": "Galeria e backup de fotos para o Umbrel",
+  "main": "server.js",
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning server.js"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "busboy": "^1.6.0",
+    "exifr": "^7.1.3",
+    "sharp": "^0.35.5"
+  },
+  "engines": {
+    "node": ">=22.13"
+  }
+}

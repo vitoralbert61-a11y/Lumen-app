@@ -3,6 +3,7 @@ name: Gerar APK
 on:
   push:
     branches: [main]
+    paths-ignore: ['server/**', '.github/workflows/docker.yml']
   workflow_dispatch:
 
 permissions:
