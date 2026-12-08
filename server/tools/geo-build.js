@@ -41,22 +41,11 @@ async function get(name) {
     if (c.length < 15) continue;
     rows.push({ name: c[1], lat: +c[4], lon: +c[5], code: c[7], cc: c[8], a1: c[10], a2: c[11], pop: +c[14] || 0 });
   }
-  // bairro/distrito (PPLX) é mostrado com a cidade dele: a maior do mesmo município (admin2)
-  const city = new Map();
-  for (const r of rows) {
-    if (!r.a2 || r.code === 'PPLX') continue;
-    const k = `${r.cc}|${r.a1}|${r.a2}`;
-    const cur = city.get(k);
-    if (!cur || r.pop > cur.pop) city.set(k, r);
-  }
   const names = [], idx = new Map();
   const id = s => { if (!idx.has(s)) { idx.set(s, names.length); names.push(s); } return idx.get(s); };
-  const pts = rows.map(r => {
-    const c = (r.a2 && city.get(`${r.cc}|${r.a1}|${r.a2}`)) || r;
-    const st = admin1[`${r.cc}.${r.a1}`] || '';
-    // [lat, lon, nome, cidade, estado, país]
-    return [Math.round(r.lat * 1e4) / 1e4, Math.round(r.lon * 1e4) / 1e4, id(r.name), id(c.name), id(st), id(r.cc)];
-  });
+  // [lat, lon, nome, população, é bairro/distrito (PPLX), estado, país]
+  const pts = rows.map(r => [Math.round(r.lat * 1e4) / 1e4, Math.round(r.lon * 1e4) / 1e4, id(r.name), r.pop,
+    r.code === 'PPLX' ? 1 : 0, id(admin1[`${r.cc}.${r.a1}`] || ''), id(r.cc)]);
   fs.mkdirSync(OUT, { recursive: true });
   fs.writeFileSync(path.join(OUT, 'cidades.json'), JSON.stringify({ names, pts }));
   console.log(`geo: ${pts.length} lugares, ${(fs.statSync(path.join(OUT, 'cidades.json')).size / 1e6).toFixed(1)} MB`);

@@ -8,3 +8,4 @@ server/geo/
 server/test/dados/
 server/test/imgs/
 server/test/rostos-imgs/
+node_modules/

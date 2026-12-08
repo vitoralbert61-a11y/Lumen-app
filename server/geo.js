@@ -29,24 +29,34 @@ function km(lat1, lon1, lat2, lon2) {
   const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * r) * Math.cos(lat2 * r) * Math.sin(dLon / 2) ** 2;
   return 12742 * Math.asin(Math.sqrt(a));
 }
-/** { key, city, area, state, cc, country, label } ou null */
+/**
+ * { key, city, area, state, cc, country, label } ou null
+ * Cidade: a mais "provável" por perto, pesando distância e tamanho (bairros de São Paulo ficam em São Paulo,
+ * e uma cidade vizinha pequena ainda ganha quando a foto é no centro dela). Bairro: o lugar mais perto, se for outro.
+ */
 function placeOf(lat, lon) {
   const d = load();
   if (!d || lat == null || lon == null) return null;
-  let best = -1, bd = MAX_KM;
+  let city = -1, cs = Infinity, near = -1, nd = Infinity;
   const la = Math.floor(lat), lo = Math.floor(lon);
   for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
     for (const k of grid.get((la + i) + '|' + (lo + j)) || []) {
       const p = d.pts[k], dist = km(lat, lon, p[0], p[1]);
-      if (dist < bd) { bd = dist; best = k; }
+      if (dist > MAX_KM) continue;
+      if (dist < nd) { nd = dist; near = k; }
+      if (p[4]) continue; // bairro não vira cidade
+      const score = (dist + 0.5) / (1 + Math.log10(Math.max(1000, p[3]) / 1000));
+      if (score < cs) { cs = score; city = k; }
     }
   }
-  if (best < 0) return null;
-  const p = d.pts[best], n = d.names;
-  const area = n[p[2]], city = n[p[3]], state = n[p[4]], cc = n[p[5]];
+  if (city < 0) city = near;
+  if (city < 0) return null;
+  const p = d.pts[city], n = d.names;
+  const name = n[p[2]], state = n[p[5]], cc = n[p[6]];
+  const area = near >= 0 && near !== city && nd <= 3 ? n[d.pts[near][2]] : '';
   const country = countryName(cc);
-  const label = cc === 'BR' ? `${city}${state ? ', ' + state : ''}` : `${city}, ${country}`;
-  return { key: `${cc}|${state}|${city}`, city, area: area !== city ? area : '', state, cc, country, label };
+  const label = cc === 'BR' ? `${name}${state ? ', ' + state : ''}` : `${name}, ${country}`;
+  return { key: `${cc}|${state}|${name}`, city: name, area: area !== name ? area : '', state, cc, country, label };
 }
 function labelOf(key) {
   const [cc, state, city] = String(key).split('|');
