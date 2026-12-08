@@ -291,7 +291,7 @@ async function pump() {
       await Promise.all(rows.map(r => ensure(r.id)));
     }
   } finally { pumping = false; }
-  if (typeof smart !== 'undefined') smart.work();
+  if (typeof smart !== 'undefined') { smart.work(); faces.work(); }
 }
 
 // ---------------- varredura da pasta ----------------
@@ -351,7 +351,7 @@ async function scan() {
 }
 function removeRow(id) {
   st('DELETE FROM media WHERE id=?').run(id);
-  if (typeof smart !== 'undefined') smart.forgetMedia(id);
+  if (typeof smart !== 'undefined') { smart.forgetMedia(id); faces.forgetMedia(id); }
   st('DELETE FROM album_items WHERE media=?').run(id);
   st('UPDATE albums SET cover=NULL WHERE cover=?').run(id);
   fsp.unlink(thumbPath(id)).catch(() => { });
@@ -601,6 +601,12 @@ const smart = require('./smart').init({
   busy: () => !!st('SELECT 1 FROM media WHERE state=0 LIMIT 1').get(),
 });
 
+const faces = require('./faces').init({
+  db, st, DATA, bump: () => bump(), log: (...a) => console.log(...a),
+  busy: () => !!st('SELECT 1 FROM media WHERE state=0 LIMIT 1').get() || smart.S.running,
+  sourceFor: async (row) => { const s = await imageSource(abs(row.path)); return { path: s.src, tmp: !!s.tmp }; },
+});
+
 const routes = [];
 function route(method, pattern, fn, open = false) {
   const keys = [];
@@ -703,6 +709,7 @@ route('DELETE', '/api/users/:id', async (req, res, p, url) => {
   st('DELETE FROM albums WHERE owner=?').run(u.id);
   st('DELETE FROM smart_cats WHERE owner=?').run(u.id);
   st('DELETE FROM smart_ex WHERE owner=?').run(u.id);
+  faces.forgetOwner(u.id);
   st('DELETE FROM sessions WHERE user=?').run(u.id);
   st('DELETE FROM users WHERE id=?').run(u.id);
   loadUsers();
@@ -723,6 +730,10 @@ route('GET', '/api/media', (req, res, p, url) => {
     const set = new Set(list);
     rows = st(`SELECT ${listCols} FROM media WHERE owner=? AND trashed IS NULL ORDER BY taken DESC, id DESC`).all(U).filter(r => set.has(r.id));
   }
+  else if (sp.get('person')) {
+    rows = st(`SELECT DISTINCT ${listCols.split(',').map(c => 'm.' + c).join(',')} FROM faces f JOIN media m ON m.id=f.media
+      WHERE f.person=? AND m.owner=? AND m.trashed IS NULL ORDER BY m.taken DESC`).all(+sp.get('person'), U);
+  }
   else if (sp.get('folder') != null) {
     const f = sp.get('folder');
     rows = st(`SELECT ${listCols},path FROM media WHERE owner=? AND trashed IS NULL AND path LIKE ? ESCAPE '\\' ORDER BY taken DESC`).all(U, f.replace(/[\\%_]/g, '\\$&') + '/%')
@@ -737,10 +748,11 @@ route('GET', '/api/media', (req, res, p, url) => {
 route('GET', '/api/media/:id', (req, res, p) => {
   const r = rowById(p.id, req.user);
   const albums = st('SELECT a.id,a.name FROM album_items i JOIN albums a ON a.id=i.album WHERE i.media=? AND a.owner=?').all(r.id, req.user.id);
+  const people = st('SELECT f.id face, p.id, p.name FROM faces f JOIN people p ON p.id=f.person WHERE f.media=? AND f.owner=?').all(r.id, req.user.id);
   send(res, 200, {
     id: r.id, name: r.name, path: showPath(req.user, r.trash_from || r.path), kind: r.kind, size: r.size, taken: r.taken, width: r.width, height: r.height,
     duration: r.duration, camera: r.camera, lat: r.lat, lon: r.lon, fav: !!r.fav, trashed: r.trashed, device: r.device, added: r.added,
-    state: r.state, albums, browser: BROWSER_IMG.has(path.extname(r.name).toLowerCase()),
+    state: r.state, albums, people, browser: BROWSER_IMG.has(path.extname(r.name).toLowerCase()),
   });
 });
 route('GET', '/api/thumb/:id', async (req, res, p) => {
@@ -919,6 +931,52 @@ route('GET', '/api/stats', (req, res) => {
 });
 route('POST', '/api/rescan', (req, res) => { scan(); send(res, 200, { ok: true }); });
 
+// ---------------- rostos e pessoas ----------------
+route('GET', '/api/people', (req, res, p, url) => {
+  const U = req.user.id;
+  const people = faces.list(U, url.searchParams.get('all') === '1');
+  send(res, 200, Object.assign({ status: faces.F.status, error: faces.F.error, people }, faces.counts(U)));
+});
+route('GET', '/api/face/:id', (req, res, p) => {
+  const f = st('SELECT id FROM faces WHERE id=? AND owner=?').get(+p.id, req.user.id);
+  if (!f) throw httpErr(404, 'não encontrado');
+  return sendFile(req, res, faces.cropPath(f.id), 'image/webp', { 'Cache-Control': 'private, max-age=31536000, immutable' });
+});
+route('PATCH', '/api/people/:id', async (req, res, p) => {
+  const b = await readJson(req);
+  const pe = st('SELECT * FROM people WHERE id=? AND owner=?').get(+p.id, req.user.id);
+  if (!pe) throw httpErr(404, 'pessoa não existe');
+  if (b.name !== undefined) {
+    const name = String(b.name || '').trim().slice(0, 60) || null;
+    // já existe alguém com esse nome? junta as duas
+    const same = name && st('SELECT id FROM people WHERE owner=? AND name=? COLLATE NOCASE AND id<>?').get(req.user.id, name, pe.id);
+    if (same) faces.merge(req.user.id, [same.id, pe.id]);
+    else st('UPDATE people SET name=? WHERE id=?').run(name, pe.id);
+    bump();
+    return send(res, 200, { ok: true, id: same ? same.id : pe.id, merged: !!same });
+  }
+  if (b.hidden !== undefined) st('UPDATE people SET hidden=? WHERE id=?').run(b.hidden ? 1 : 0, pe.id);
+  if (b.cover !== undefined) {
+    const f = st('SELECT id FROM faces WHERE media=? AND person=?').get(+b.cover, pe.id);
+    if (f) st('UPDATE people SET cover=? WHERE id=?').run(f.id, pe.id);
+  }
+  bump();
+  send(res, 200, { ok: true, id: pe.id });
+});
+route('POST', '/api/people/merge', async (req, res) => {
+  const list = ids(await readJson(req));
+  if (list.length < 2) throw httpErr(400, 'escolha duas pessoas');
+  faces.merge(req.user.id, list);
+  send(res, 200, { ok: true, id: list[0] });
+});
+// "não é esta pessoa": tira os rostos dela dessas fotos
+route('POST', '/api/people/:id/remove', async (req, res, p) => {
+  const media = ids(await readJson(req));
+  const fl = media.flatMap(m => st('SELECT id FROM faces WHERE media=? AND person=? AND owner=?').all(m, +p.id, req.user.id).map(r => r.id));
+  faces.detach(req.user.id, fl);
+  send(res, 200, { ok: true, n: fl.length });
+});
+
 // ---------------- separação automática (IA) ----------------
 route('GET', '/api/smart', (req, res) => {
   const U = req.user.id;
@@ -1019,7 +1077,7 @@ server.listen(PORT, () => {
   scan();
   autoEmptyTrash();
   setInterval(scan, SCAN_MIN * 60000);
-  setInterval(() => smart.work(), 5 * 60000);
+  setInterval(() => { smart.work(); faces.work(); }, 5 * 60000);
   setInterval(autoEmptyTrash, 6 * 3600000);
 });
 for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { server.close(); try { db.close(); } catch { } process.exit(0); });

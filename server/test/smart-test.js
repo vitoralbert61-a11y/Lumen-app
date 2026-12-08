@@ -14,6 +14,7 @@ const TEMAS = {
   animais: ['dog photograph', 'cat photograph'],
   pessoas: ['group of friends photograph', 'family portrait photograph'],
   objetos: ['chair furniture photograph', 'car photograph'],
+  tv: ['video game on television screen', 'television living room photograph'],
 };
 const OUT = path.join(__dirname, 'imgs');
 const UA = { 'User-Agent': 'LumenTest/1.0 (https://github.com/vitoralbert61-a11y)' };
@@ -53,7 +54,7 @@ async function baixar() {
   const lista = await baixar();
   console.log(`${lista.length} fotos baixadas`);
   const db = new DatabaseSync(':memory:');
-  db.exec(`CREATE TABLE media(id INTEGER PRIMARY KEY, name TEXT, owner INTEGER, trashed INTEGER, state INTEGER, taken INTEGER, added INTEGER)`);
+  db.exec(`CREATE TABLE media(id INTEGER PRIMARY KEY, name TEXT, owner INTEGER, trashed INTEGER, state INTEGER, taken INTEGER, added INTEGER); CREATE TABLE kv(k TEXT PRIMARY KEY, v TEXT)`);
   lista.forEach((x, i) => db.prepare('INSERT INTO media VALUES(?,?,1,NULL,1,?,?)').run(i + 1, path.basename(x.file), i, i));
   const q = {}; const st = s => q[s] || (q[s] = db.prepare(s));
   let rev = 1;

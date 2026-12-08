@@ -17,6 +17,10 @@ const BUILTIN = [
     'a photo of cables and technical equipment', 'a photo of a control panel with buttons', 'a photo of tools on a workbench',
     'a photo of the inside of an electronic device', 'a photo of a medical monitor screen',
   ]],
+  ['tv', 'TV, filmes e jogos', 'Fotos da TV, filmes, séries e videogame', [
+    'a photo of a TV screen showing a video game', 'a photo of a television in a living room', 'a photo of a movie playing on a TV',
+    'a photo of a video game console and controller', 'a photo of a computer screen showing a video game', 'a photo of a game title screen on a television',
+  ]],
   ['documentos', 'Documentos e papéis', 'Papéis, formulários, notas, recibos e anotações', [
     'a photo of a document', 'a photo of a paper form', 'a photo of a receipt', 'a photo of handwritten notes',
     'a photo of a printed page with text', 'a photo of an invoice', 'a photo of a whiteboard with writing',
@@ -82,6 +86,19 @@ CREATE TABLE IF NOT EXISTS smart_ex(owner INTEGER NOT NULL, cat TEXT NOT NULL, m
     const { text_embeds } = await text(tin);
     S.textVecs = rows(text_embeds);
     S.model = { T, processor, vision };
+    // categorias prontas mudaram (versão nova): reclassifica o que já foi analisado, sem reprocessar as fotos
+    const sig = require('crypto').createHash('sha1').update(prompts.join('|')).digest('hex');
+    const kv = st('SELECT v FROM kv WHERE k=?').get('smart_prompts');
+    if (!kv || kv.v !== sig) {
+      for (const r of st('SELECT e.media, e.vec, m.name FROM emb e JOIN media m ON m.id=e.media WHERE e.grp IS NOT NULL').all()) {
+        let { grp, p } = zeroShot(fromBlob(r.vec));
+        if (/screenshot|captura|screen_?shot/i.test(r.name)) { grp = 'prints'; p = 1; }
+        st('UPDATE emb SET grp=?, grp_p=? WHERE media=?').run(grp, p, r.media);
+      }
+      st('INSERT OR REPLACE INTO kv(k,v) VALUES(?,?)').run('smart_prompts', sig);
+      S.cache.clear();
+      bump();
+    }
     return S.model;
   }
   function rows(t) {
@@ -122,6 +139,7 @@ CREATE TABLE IF NOT EXISTS smart_ex(owner INTEGER NOT NULL, cat TEXT NOT NULL, m
     if (S.running || process.env.SMART === '0') return;
     S.running = true;
     try {
+      await load();
       for (; ;) {
         // espera as miniaturas ficarem prontas antes (o Pi não aguenta tudo junto)
         if (ctx.busy()) { await new Promise(r => setTimeout(r, 5000)); continue; }
