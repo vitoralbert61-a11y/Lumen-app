@@ -26,7 +26,7 @@ CREATE INDEX IF NOT EXISTS faces_person ON faces(person);
 CREATE TABLE IF NOT EXISTS people(id INTEGER PRIMARY KEY, owner INTEGER NOT NULL, name TEXT, cover INTEGER, hidden INTEGER DEFAULT 0, created INTEGER);
 CREATE TABLE IF NOT EXISTS faces_done(media INTEGER PRIMARY KEY, n INTEGER, at INTEGER);
 `);
-  const F = { status: process.env.FACES === '0' ? 'desligado' : 'parado', error: '', ort: null, det: null, rec: null, running: false };
+  const F = { status: process.env.FACES === '0' ? 'desligado' : 'parado', error: '', ort: null, det: null, rec: null, running: false, fails: 0, lastFail: '' };
   const DIR = path.join(DATA, 'modelos', 'rostos');
   const CROPS = path.join(DATA, 'rostos');
   fs.mkdirSync(CROPS, { recursive: true });
@@ -231,7 +231,11 @@ CREATE TABLE IF NOT EXISTS faces_done(media INTEGER PRIMARY KEY, n INTEGER, at I
         for (const r of batch) {
           F.status = 'analisando';
           try { await processMedia(r); }
-          catch (e) { st('INSERT OR REPLACE INTO faces_done(media,n,at) VALUES(?,?,?)').run(r.id, -1, Date.now()); }
+          catch (e) {
+            F.fails++; F.lastFail = String(e && e.message || e).slice(0, 200);
+            log('rostos: erro em', r.name, '-', F.lastFail);
+            st('INSERT OR REPLACE INTO faces_done(media,n,at) VALUES(?,?,?)').run(r.id, -1, Date.now());
+          }
         }
         bump();
       }
@@ -248,12 +252,14 @@ CREATE TABLE IF NOT EXISTS faces_done(media INTEGER PRIMARY KEY, n INTEGER, at I
     return st(`SELECT p.id, p.name, p.cover, p.hidden, COUNT(DISTINCT f.media) n FROM people p
       JOIN faces f ON f.person=p.id JOIN media m ON m.id=f.media AND m.trashed IS NULL
       WHERE p.owner=? GROUP BY p.id ORDER BY (p.name IS NULL), n DESC`).all(owner)
-      .filter(p => all || (!p.hidden && (p.name || p.n >= 2)));
+      .filter(p => all || !p.hidden);
   }
   function counts(owner) {
+    const fails = st(`SELECT COUNT(*) n FROM faces_done d JOIN media m ON m.id=d.media WHERE m.owner=? AND d.n<0`).get(owner).n;
+    const faces = st(`SELECT COUNT(*) n FROM faces WHERE owner=?`).get(owner).n;
     const total = st(`SELECT COUNT(*) n FROM media WHERE owner=? AND kind=0 AND trashed IS NULL AND state<>-1`).get(owner).n;
     const done = st(`SELECT COUNT(*) n FROM faces_done d JOIN media m ON m.id=d.media WHERE m.owner=? AND m.trashed IS NULL`).get(owner).n;
-    return { total, done };
+    return { total, done, fails, faces, lastFail: F.lastFail, waiting: F.status === 'parado' && done < total };
   }
   /** junta pessoas: todas viram a primeira */
   function merge(owner, ids) {
@@ -296,8 +302,16 @@ CREATE TABLE IF NOT EXISTS faces_done(media INTEGER PRIMARY KEY, n INTEGER, at I
     centers.delete(owner);
   }
   const cropPath = id => path.join(CROPS, id + '.webp');
+  function rescan(owner) {
+    const r = st(`DELETE FROM faces_done WHERE n<=0 AND media IN (SELECT id FROM media WHERE owner=?)`).run(owner);
+    F.fails = 0; F.lastFail = '';
+    if (F.status === 'erro') { F.status = 'parado'; F.error = ''; }
+    work();
+    return Number(r.changes || 0);
+  }
+  function mediaWithFaces(owner) { return new Set(st('SELECT DISTINCT media FROM faces WHERE owner=?').all(owner).map(r => r.media)); }
 
-  return { F, work, list, counts, merge, detach, forgetMedia, forgetOwner, cropPath, analyze, SAME };
+  return { F, rescan, mediaWithFaces, work, list, counts, merge, detach, forgetMedia, forgetOwner, cropPath, analyze, SAME };
 }
 
 module.exports = { init };

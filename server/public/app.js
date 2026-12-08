@@ -2,7 +2,7 @@
 /* Lumen — galeria de fotos do Umbrel */
 (() => {
 const N = window.LumenNative || null;          // presente dentro do app Android
-const VERSION = '1.3';
+const VERSION = '1.3.1';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -502,6 +502,9 @@ async function vAlbums(main) {
   const favs = S.all.filter(x => x.f), vids = S.all.filter(x => x.k === 1);
   let sm = null, pp = null;
   try { [sm, pp] = await Promise.all([api('smart').catch(() => null), api('people').catch(() => null)]); S.smartData = sm; } catch { }
+  clearTimeout(S.albTimer);
+  const busy = x => x && (x.status === 'baixando' || x.status === 'analisando' || (x.total && x.done < x.total && x.status !== 'erro'));
+  if (busy(sm) || busy(pp)) S.albTimer = setTimeout(() => { if (S.view === 'albuns' && !S.selecting && !sheets.length && !viewer) { const y = scrollY; render().then(() => scrollTo(0, y)); } }, 6000);
   main.innerHTML = peopleSection(pp) + smartSection(sm) + `<div class="chips">
       <button class="chip" data-go="favoritos">${ic('heart')}Favoritos <span style="color:var(--mut)">${favs.length}</span></button>
       <button class="chip" data-go="videos">${ic('video')}Vídeos <span style="color:var(--mut)">${vids.length}</span></button>
@@ -520,14 +523,17 @@ async function vAlbums(main) {
 const faceImg = p => p.cover ? `<img src="/api/face/${p.cover}" alt="" loading="lazy">` : ic('phone');
 function facesStatus(pp) {
   if (!pp || pp.status === 'desligado') return '';
-  if (pp.status === 'erro') return `<p class="smart-st">Não consegui procurar os rostos agora (${esc(pp.error)}). Tento de novo sozinho.</p>`;
-  if (pp.status === 'baixando') return `<p class="smart-st">Baixando o modelo de rostos (só na primeira vez)…</p>`;
-  if (pp.total && pp.done < pp.total) return `<p class="smart-st">Procurando rostos: ${pp.done.toLocaleString('pt-BR')} de ${pp.total.toLocaleString('pt-BR')} fotos…</p>`;
-  return '';
+  let t = '';
+  if (pp.status === 'erro') t = `Não consegui procurar os rostos (${esc(pp.error)}). Toque em ⟳ para tentar de novo.`;
+  else if (pp.status === 'baixando') t = 'Baixando o modelo de rostos (só na primeira vez)…';
+  else if (pp.total && pp.done < pp.total) t = `Procurando rostos: ${pp.done.toLocaleString('pt-BR')} de ${pp.total.toLocaleString('pt-BR')} fotos…<span class="meter"><i style="width:${(pp.done / pp.total * 100).toFixed(1)}%"></i></span>`;
+  else if (pp.done) t = `${plural(pp.faces || 0, 'rosto encontrado', 'rostos encontrados')} em ${plural(pp.done, 'foto', 'fotos')}.`;
+  if (pp.fails) t += ` <span style="color:var(--red)">${plural(pp.fails, 'foto deu erro', 'fotos deram erro')}${pp.lastFail ? ': ' + esc(pp.lastFail) : ''}.</span>`;
+  return t ? `<p class="smart-st">${t}</p>` : '';
 }
 function peopleSection(pp) {
   if (!pp || pp.status === 'desligado') return '';
-  return `<h3 class="sec">${ic('people')}Pessoas${pp.people.length ? `<button class="chip sm" data-go="pessoas">Ver todas</button>` : ''}</h3>${facesStatus(pp)}
+  return `<h3 class="sec">${ic('people')}Pessoas<span class="sec-acts">${pp.people.length ? `<button class="chip sm" data-go="pessoas">Ver todas</button>` : ''}<button class="ib sm" data-act="faces-rescan" title="Procurar rostos de novo">${ic('refresh')}</button></span></h3>${facesStatus(pp)}
     ${pp.people.length ? `<div class="faces">${pp.people.slice(0, 30).map(p => `<button class="face" data-person="${p.id}"><span class="av">${faceImg(p)}</span><span class="fn">${esc(p.name || 'Quem é?')}</span><small>${p.n}</small></button>`).join('')}</div>`
       : (pp.done ? '<p class="smart-st">Nenhuma pessoa encontrada ainda.</p>' : '')}`;
 }
@@ -565,7 +571,7 @@ async function pickPerson(title, excludeId) {
 function smartStatus(sm) {
   if (!sm) return '';
   if (sm.status === 'desligado') return '';
-  if (sm.status === 'erro') return `<p class="smart-st">Não consegui analisar as fotos agora (${esc(sm.error)}). Tento de novo sozinho.</p>`;
+  if (sm.status === 'erro') return `<p class="smart-st">Não consegui analisar as fotos (${esc(sm.error)}). Toque em ⟳ para tentar de novo.</p>`;
   if (sm.status === 'baixando') return `<p class="smart-st">Baixando o modelo de IA (só na primeira vez, ~150 MB)…</p>`;
   if (sm.total && sm.done < sm.total) return `<p class="smart-st">Analisando suas fotos: ${sm.done.toLocaleString('pt-BR')} de ${sm.total.toLocaleString('pt-BR')}…<span class="meter"><i style="width:${(sm.done / sm.total * 100).toFixed(1)}%"></i></span></p>`;
   return '';
@@ -573,7 +579,7 @@ function smartStatus(sm) {
 function smartSection(sm) {
   if (!sm || sm.status === 'desligado') return '';
   const cats = sm.cats.filter(c => c.count || !c.builtin);
-  return `<h3 class="sec">${ic('auto')}Separadas pelo Lumen</h3>${smartStatus(sm)}
+  return `<h3 class="sec">${ic('auto')}Separadas pelo Lumen<span class="sec-acts"><button class="ib sm" data-act="smart-rescan" title="Analisar de novo">${ic('refresh')}</button></span></h3>${smartStatus(sm)}
     ${cats.length ? `<div class="cards row">${cats.map(c => `<div class="card" data-auto="${esc(c.key)}"><div class="cv">${c.cover ? `<img src="${thumb(c.cover)}" alt="" loading="lazy">` : ic('label')}</div><div class="nm">${esc(c.name)}</div><div class="ct">${plural(c.count, 'item', 'itens')}</div></div>`).join('')}</div>`
       : (sm.done ? '<p class="smart-st">Nada separado ainda.</p>' : '')}
     <p class="smart-st">Dica: selecione fotos e toque em ${ic('label', 'i inl')} para ensinar o Lumen (ex.: "isto é Trabalho"). Ele procura as parecidas sozinho. Nada é apagado.</p>`;
@@ -902,6 +908,8 @@ document.addEventListener('click', async e => {
       case 'sel-share': share([...S.sel]); break;
       case 'sel-trash': await doTrash([...S.sel]); break;
       case 'sel-sep': await pickSmart([...S.sel]); break;
+      case 'faces-rescan': { b.classList.add('spinning'); const r = await api('people/rescan', { body: {} }); toast(r.n ? `Procurando rostos de novo em ${plural(r.n, 'foto', 'fotos')}…` : 'Procurando rostos nas fotos novas…'); setTimeout(() => render(), 1500); break; }
+      case 'smart-rescan': { b.classList.add('spinning'); await api('smart/rescan', { body: {} }); toast('Analisando as fotos de novo…'); setTimeout(() => render(), 1500); break; }
       case 'sel-notperson': {
         const ids = [...S.sel];
         await api(`people/${S.arg}/remove`, { body: { ids } });

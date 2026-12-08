@@ -190,6 +190,7 @@ CREATE TABLE IF NOT EXISTS smart_ex(owner INTEGER NOT NULL, cat TEXT NOT NULL, m
     for (const [id, v] of vec) cen.set(id, norm(v.map((x, i) => x - mean[i])));
     const ex = st('SELECT cat, media, pos FROM smart_ex WHERE owner=?').all(owner);
     const map = new Map(cats(owner).map(k => [k.key, []]));
+    const withFaces = ctx.mediaWithFaces ? ctx.mediaWithFaces(owner) : new Set();
     const P = new Map(), Nn = new Map(), forced = new Map();
     for (const e of ex) {
       if (!map.has(e.cat)) continue;
@@ -215,7 +216,8 @@ CREATE TABLE IF NOT EXISTS smart_ex(owner INTEGER NOT NULL, cat TEXT NOT NULL, m
           const learned = !!pc && (sp >= CEN_MIN || maxSim(P.get(key), c) >= MAX_MIN) && sp > sn;
           const blocked = !!nc && sn >= CEN_MIN && sn > sp;
           const zs = BUILTIN_KEYS.has(key) && r.grp === key && r.grp_p >= ZS_MIN && !blocked;
-          inCat = learned || zs;
+          const face = key === 'pessoas' && withFaces.has(r.media) && !blocked;
+          inCat = learned || zs || face;
         }
         if (inCat) map.get(key).push(r.media);
       }
@@ -240,7 +242,15 @@ CREATE TABLE IF NOT EXISTS smart_ex(owner INTEGER NOT NULL, cat TEXT NOT NULL, m
   }
   function forgetMedia(id) { st('DELETE FROM emb WHERE media=?').run(id); st('DELETE FROM smart_ex WHERE media=?').run(id); }
 
-  return { S, work, cats, assign, counts, teach, forgetMedia, isKey: (owner, key) => cats(owner).some(c => c.key === key) };
+  function rescan() {
+    // fotos que falharam na análise (vetor zerado) são analisadas de novo
+    const r = st('DELETE FROM emb WHERE grp IS NULL').run();
+    if (S.status === 'erro') { S.status = 'parado'; S.error = ''; }
+    S.cache.clear();
+    work();
+    return Number(r.changes || 0);
+  }
+  return { S, rescan, work, cats, assign, counts, teach, forgetMedia, isKey: (owner, key) => cats(owner).some(c => c.key === key) };
 }
 
 module.exports = { init, BUILTIN };

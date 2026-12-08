@@ -598,12 +598,13 @@ function diskInfo() {
 
 const smart = require('./smart').init({
   db, st, DATA, thumbPath, bump: () => bump(), log: (...a) => console.log(...a),
+  mediaWithFaces: owner => faces.mediaWithFaces(owner),
   busy: () => !!st('SELECT 1 FROM media WHERE state=0 LIMIT 1').get(),
 });
 
 const faces = require('./faces').init({
   db, st, DATA, bump: () => bump(), log: (...a) => console.log(...a),
-  busy: () => !!st('SELECT 1 FROM media WHERE state=0 LIMIT 1').get() || smart.S.running,
+  busy: () => !!st('SELECT 1 FROM media WHERE state=0 LIMIT 1').get(),
   sourceFor: async (row) => { const s = await imageSource(abs(row.path)); return { path: s.src, tmp: !!s.tmp }; },
 });
 
@@ -937,6 +938,8 @@ route('GET', '/api/people', (req, res, p, url) => {
   const people = faces.list(U, url.searchParams.get('all') === '1');
   send(res, 200, Object.assign({ status: faces.F.status, error: faces.F.error, people }, faces.counts(U)));
 });
+route('POST', '/api/people/rescan', (req, res) => send(res, 200, { ok: true, n: faces.rescan(req.user.id) }));
+route('POST', '/api/smart/rescan', (req, res) => send(res, 200, { ok: true, n: smart.rescan() }));
 route('GET', '/api/face/:id', (req, res, p) => {
   const f = st('SELECT id FROM faces WHERE id=? AND owner=?').get(+p.id, req.user.id);
   if (!f) throw httpErr(404, 'não encontrado');
@@ -1078,6 +1081,7 @@ server.listen(PORT, () => {
   autoEmptyTrash();
   setInterval(scan, SCAN_MIN * 60000);
   setInterval(() => { smart.work(); faces.work(); }, 5 * 60000);
+  setTimeout(() => { smart.work(); faces.work(); }, 15000);
   setInterval(autoEmptyTrash, 6 * 3600000);
 });
 for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { server.close(); try { db.close(); } catch { } process.exit(0); });
