@@ -81,22 +81,36 @@ async function baixar() {
   console.log(`\nZERO-SHOT: ${ok}/${rowsE.length} certas`);
   for (const [t, c] of Object.entries(conf)) console.log(`  ${t}: ${c.ok}/${c.n}${c.erros.length ? '  erros: ' + c.erros.join(' | ') : ''}`);
 
-  // 2) aprendendo com exemplos: marca 2 fotos de trabalho e vê o que ele acha parecido
+  // 2) aprendendo com exemplos: compara jeitos de medir "parecida", tema por tema
   const vec = new Map(db.prepare('SELECT media, vec FROM emb').all().map(r => [r.media, new Float32Array(r.vec.buffer.slice(r.vec.byteOffset, r.vec.byteOffset + r.vec.byteLength))]));
   const dot = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * b[i]; return s; };
-  const trab = lista.map((x, i) => i + 1).filter(id => lista[id - 1].tema === 'trabalho');
-  const pos = trab.slice(0, 2);
-  const sims = { mesmo: [], outros: [] };
-  for (const [id, v] of vec) {
-    if (pos.includes(id)) continue;
-    const s = Math.max(...pos.map(p => dot(vec.get(p), v)));
-    (lista[id - 1].tema === 'trabalho' ? sims.mesmo : sims.outros).push(s);
-  }
-  const fmt = a => a.sort((x, y) => x - y).map(x => x.toFixed(2)).join(' ');
-  console.log(`\nSEMELHANÇA com 2 exemplos de trabalho:\n  trabalho: ${fmt(sims.mesmo)}\n  outros:   ${fmt(sims.outros)}`);
-  for (const th of [0.70, 0.75, 0.78, 0.80, 0.83, 0.86]) {
-    const tp = sims.mesmo.filter(s => s >= th).length, fp = sims.outros.filter(s => s >= th).length;
-    console.log(`  limiar ${th}: acha ${tp}/${sims.mesmo.length} de trabalho, ${fp}/${sims.outros.length} erradas`);
+  const nrm = v => { const n = Math.sqrt(dot(v, v)) || 1; return v.map(x => x / n); };
+  const ids = [...vec.keys()];
+  const mean = new Float32Array(512); for (const id of ids) vec.get(id).forEach((x, i) => { mean[i] += x / ids.length; });
+  const cen = new Map(ids.map(id => [id, nrm(vec.get(id).map((x, i) => x - mean[i]))]));
+  const estrategias = {
+    'max cru': (pos, v, id) => Math.max(...pos.map(p => dot(vec.get(p), vec.get(id)))),
+    'max centrado': (pos, v, id) => Math.max(...pos.map(p => dot(cen.get(p), cen.get(id)))),
+    'centroide centrado': (pos, v, id) => { const c = nrm(pos.map(p => cen.get(p)).reduce((a, b) => a.map((x, i) => x + b[i]))); return dot(c, cen.get(id)); },
+  };
+  const temas = [...new Set(lista.map(x => x.tema))].filter(t => lista.filter(x => x.tema === t).length >= 5);
+  for (const npos of [2, 4]) {
+    console.log(`\nAPRENDER com ${npos} exemplos:`);
+    for (const [nome, f] of Object.entries(estrategias)) {
+      const ths = [-0.2, -0.1, 0, 0.1, 0.2, 0.25, 0.3, 0.35, 0.4, 0.45, 0.5, 0.55, 0.6, 0.65, 0.7];
+      const agg = ths.map(() => ({ tp: 0, fp: 0, fn: 0 }));
+      for (const t of temas) {
+        const mine = ids.filter(id => lista[id - 1].tema === t);
+        const pos = mine.slice(0, npos);
+        for (const id of ids) {
+          if (pos.includes(id)) continue;
+          const sc = f(pos, null, id), yes = lista[id - 1].tema === t;
+          ths.forEach((th, k) => { if (sc >= th) yes ? agg[k].tp++ : agg[k].fp++; else if (yes) agg[k].fn++; });
+        }
+      }
+      const linha = ths.map((th, k) => { const a = agg[k]; const p = a.tp / Math.max(1, a.tp + a.fp), r = a.tp / Math.max(1, a.tp + a.fn); return `${th}: p${p.toFixed(2)} r${r.toFixed(2)}`; }).join(' | ');
+      console.log(`  ${nome}: ${linha}`);
+    }
   }
 
   // 3) o caminho completo: ensinar e ver a categoria

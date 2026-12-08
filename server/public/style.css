@@ -225,3 +225,11 @@ main { padding-bottom: calc(var(--nav) + var(--safe-b) + 20px); min-height: 100v
 .login h1 { margin: 0 0 22px; }
 .login .field { margin-bottom: 12px; text-align: center; }
 .login .err { color: var(--red); min-height: 22px; }
+
+/* separadas pelo Lumen */
+h3.sec { margin: 18px 14px 4px; font-size: 16px; display: flex; align-items: center; gap: 8px; }
+h3.sec svg { width: 20px; height: 20px; color: var(--acc); }
+@media (min-width: 900px) { h3.sec { margin: 20px 22px 6px; } }
+.smart-st { color: var(--mut); font-size: 13.5px; margin: 4px 14px 8px; }
+.smart-st .meter { display: block; max-width: 320px; }
+svg.inl { width: 16px; height: 16px; display: inline-block; vertical-align: -3px; }

@@ -41,6 +41,8 @@ const P = {
   file: 'M14 2H6c-1.1 0-1.99.9-1.99 2L4 20c0 1.1.89 2 1.99 2H18c1.1 0 2-.9 2-2V8l-6-6zM6 20V4h7v5h5v11H6z',
   cloud: 'M19.35 10.04C18.67 6.59 15.64 4 12 4 9.11 4 6.6 5.64 5.35 8.04 2.34 8.36 0 10.91 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM10 17l-3.5-3.5 1.41-1.41L10 14.17 15.18 9l1.41 1.41L10 17z',
   logout: 'M17 7l-1.41 1.41L18.17 11H8v2h10.17l-2.58 2.58L17 17l5-5zM4 5h8V3H4c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h8v-2H4V5z',
+  label: 'M17.63 5.84C17.27 5.33 16.67 5 16 5L5 5.01C3.9 5.01 3 5.9 3 7v10c0 1.1.9 1.99 2 1.99L16 19c.67 0 1.27-.33 1.63-.84L22 12l-4.37-6.16zM16 17H5V7h11l3.55 5L16 17z',
+  auto: 'M19 9l1.25-2.75L23 5l-2.75-1.25L19 1l-1.25 2.75L15 5l2.75 1.25L19 9zm-7.5.5L9 4 6.5 9.5 1 12l5.5 2.5L9 20l2.5-5.5L17 12l-5.5-2.5zM19 15l-1.25 2.75L15 19l2.75 1.25L19 23l1.25-2.75L23 19l-2.75-1.25L19 15z',
   star: 'M19 9l1.25-2.75L23 5l-2.75-1.25L19 1l-1.25 2.75L15 5l2.75 1.25L19 9zm-7.5.5L9 4 6.5 9.5 1 12l5.5 2.5L9 20l2.5-5.5L17 12l-5.5-2.5z',
 };
 const ic = (n, cls = 'i') => `<svg class="${cls}" viewBox="0 0 24 24"><path d="${P[n]}"/></svg>`;
@@ -410,7 +412,8 @@ function renderBar() {
     let acts = '';
     if (v === 'lixeira') acts = btn('sel-restore', 'restore', 'Restaurar') + btn('sel-purge', 'trash', 'Apagar de vez');
     else {
-      acts = btn('sel-fav', 'heart', 'Favoritar') + btn('sel-album', 'addalb', 'Adicionar a um álbum');
+      acts = btn('sel-fav', 'heart', 'Favoritar') + btn('sel-album', 'addalb', 'Adicionar a um álbum') + btn('sel-sep', 'label', 'Separar em… (o Lumen aprende)');
+      if (v === 'auto') acts += btn('sel-notcat', 'close', 'Não é desta categoria');
       if (N && N.share) acts += btn('sel-share', 'share', 'Compartilhar');
       acts += btn('sel-dl', 'download', 'Baixar');
       if (v === 'album') acts += btn('sel-unalbum', 'close', 'Tirar do álbum');
@@ -429,11 +432,11 @@ async function render() {
   if (S.view) S.scroll[prev] = scrollY;
   if (prev !== r.view + '/' + r.arg) clearSel();
   S.view = r.view; S.arg = r.arg;
-  $$('.nav button').forEach(b => b.classList.toggle('on', b.dataset.v === ({ album: 'albuns', favoritos: 'albuns', lixeira: 'albuns', videos: 'albuns', pasta: 'pastas', busca: 'fotos' }[r.view] || r.view)));
+  $$('.nav button').forEach(b => b.classList.toggle('on', b.dataset.v === ({ album: 'albuns', auto: 'albuns', favoritos: 'albuns', lixeira: 'albuns', videos: 'albuns', pasta: 'pastas', busca: 'fotos' }[r.view] || r.view)));
   if (S.grid) { S.grid.destroy(); S.grid = null; }
   setupScrub(null);
   const main = $('#main');
-  const views = { fotos: vPhotos, albuns: vAlbums, album: vAlbum, pastas: vFolders, pasta: vFolder, favoritos: vFavs, videos: vVideos, lixeira: vTrash, busca: vSearch, ajustes: vSettings };
+  const views = { fotos: vPhotos, albuns: vAlbums, album: vAlbum, auto: vAuto, pastas: vFolders, pasta: vFolder, favoritos: vFavs, videos: vVideos, lixeira: vTrash, busca: vSearch, ajustes: vSettings };
   const fn = views[r.view] || vPhotos;
   main.onclick = null;
   main.replaceChildren();
@@ -494,18 +497,78 @@ async function vAlbums(main) {
   S.albums = j.albums;
   if (!S.loaded) await loadAll();
   const favs = S.all.filter(x => x.f), vids = S.all.filter(x => x.k === 1);
-  main.innerHTML = `<div class="chips">
+  let sm = null;
+  try { sm = S.smartData = await api('smart'); } catch { }
+  main.innerHTML = smartSection(sm) + `<div class="chips">
       <button class="chip" data-go="favoritos">${ic('heart')}Favoritos <span style="color:var(--mut)">${favs.length}</span></button>
       <button class="chip" data-go="videos">${ic('video')}Vídeos <span style="color:var(--mut)">${vids.length}</span></button>
       <button class="chip" data-go="lixeira">${ic('trash')}Lixeira</button>
     </div>
-    <div class="cards">${j.albums.map(a => `<div class="card" data-alb="${a.id}"><div class="cv">${a.cover ? `<img src="${thumb(a.cover)}" alt="" loading="lazy">` : ic('albums')}</div><div class="nm">${esc(a.name)}</div><div class="ct">${plural(a.count, 'item', 'itens')}</div></div>`).join('')}
+    ${j.albums.length ? '<h3 class="sec">Meus álbuns</h3>' : ''}<div class="cards">${j.albums.map(a => `<div class="card" data-alb="${a.id}"><div class="cv">${a.cover ? `<img src="${thumb(a.cover)}" alt="" loading="lazy">` : ic('albums')}</div><div class="nm">${esc(a.name)}</div><div class="ct">${plural(a.count, 'item', 'itens')}</div></div>`).join('')}
       <div class="card new" data-act="new-album"><div class="cv">${ic('plus')}</div><div class="nm">Novo álbum</div><div class="ct">Ou selecione fotos e toque em Adicionar a um álbum</div></div>
     </div>`;
   main.onclick = e => {
     const c = e.target.closest('[data-alb]'); if (c) return go('album', c.dataset.alb);
+    const k = e.target.closest('[data-auto]'); if (k) return go('auto', k.dataset.auto);
     const g = e.target.closest('[data-go]'); if (g) return go(g.dataset.go);
   };
+}
+function smartStatus(sm) {
+  if (!sm) return '';
+  if (sm.status === 'desligado') return '';
+  if (sm.status === 'erro') return `<p class="smart-st">Não consegui analisar as fotos agora (${esc(sm.error)}). Tento de novo sozinho.</p>`;
+  if (sm.status === 'baixando') return `<p class="smart-st">Baixando o modelo de IA (só na primeira vez, ~150 MB)…</p>`;
+  if (sm.total && sm.done < sm.total) return `<p class="smart-st">Analisando suas fotos: ${sm.done.toLocaleString('pt-BR')} de ${sm.total.toLocaleString('pt-BR')}…<span class="meter"><i style="width:${(sm.done / sm.total * 100).toFixed(1)}%"></i></span></p>`;
+  return '';
+}
+function smartSection(sm) {
+  if (!sm || sm.status === 'desligado') return '';
+  const cats = sm.cats.filter(c => c.count || !c.builtin);
+  return `<h3 class="sec">${ic('auto')}Separadas pelo Lumen</h3>${smartStatus(sm)}
+    ${cats.length ? `<div class="cards">${cats.map(c => `<div class="card" data-auto="${esc(c.key)}"><div class="cv">${c.cover ? `<img src="${thumb(c.cover)}" alt="" loading="lazy">` : ic('label')}</div><div class="nm">${esc(c.name)}</div><div class="ct">${plural(c.count, 'item', 'itens')}</div></div>`).join('')}</div>`
+      : (sm.done ? '<p class="smart-st">Nada separado ainda.</p>' : '')}
+    <p class="smart-st">Dica: selecione fotos e toque em ${ic('label', 'i inl')} para ensinar o Lumen (ex.: "isto é Trabalho"). Ele procura as parecidas sozinho. Nada é apagado.</p>`;
+}
+async function vAuto(main, key) {
+  const sm = S.smartData = await api('smart');
+  const cat = sm.cats.find(c => c.key === key);
+  S.smart = { cat };
+  if (!cat) { setBar(topBar('Categoria', { back: true })); main.innerHTML = emptyBox('label', 'Categoria não encontrada', ''); return; }
+  let acts = btn('smart-album', 'addalb', 'Salvar como álbum');
+  if (!cat.builtin) acts += btn('smart-rename', 'edit', 'Renomear') + btn('smart-delete', 'trash', 'Apagar categoria');
+  setBar(topBar(cat.name, { back: true, actions: acts }));
+  const r = await api('media?smart=' + encodeURIComponent(key));
+  const items = r.items.map(toItem);
+  main.innerHTML = `<div class="head"><p>${esc(cat.desc)} · ${plural(items.length, 'item', 'itens')}</p><p style="margin-top:6px">Errou alguma? Selecione e toque em ✕ <b>Não é desta categoria</b>. Achou mais alguma? Selecione em Fotos e toque em ${ic('label', 'i inl')}.</p></div>${smartStatus(sm)}`;
+  if (!items.length) { main.insertAdjacentHTML('beforeend', emptyBox('label', 'Nada aqui ainda', cat.builtin ? 'Quando o Lumen terminar de analisar, as fotos aparecem aqui.' : 'Marque mais algumas fotos como exemplo.')); return; }
+  gridView(main, items, { group: 'day', months: false, ctx: { smart: key } });
+}
+async function pickSmart(ids) {
+  let sm = S.smartData;
+  try { sm = S.smartData = await api('smart'); } catch { }
+  const cats = sm ? sm.cats : [];
+  sheet(`<h3>Separar em…</h3><p>O Lumen aprende com as fotos que você marcar e procura as parecidas. Nada é apagado.</p>
+    <button class="opt" data-new><span class="cv">${ic('plus')}</span><span>Nova categoria<br><small style="color:var(--mut)">Ex.: Obra da casa, Carro, Plantão</small></span></button>
+    ${cats.map(c => `<button class="opt" data-key="${esc(c.key)}"><span class="cv">${c.cover ? `<img src="${thumb(c.cover)}" alt="">` : ic('label')}</span><span>${esc(c.name)}<br><small style="color:var(--mut)">${plural(c.count, 'item', 'itens')}</small></span></button>`).join('')}`,
+    (el, close) => {
+      el.onclick = async e => {
+        const o = e.target.closest('.opt'); if (!o) return;
+        close();
+        try {
+          if (o.hasAttribute('data-new')) {
+            const name = await promptSheet('Nova categoria', '', 'Criar');
+            if (!name) return;
+            const r = await api('smart/cats', { body: { name, ids } });
+            toast(`Categoria "${name}" criada. O Lumen vai procurar fotos parecidas.`);
+            clearSel(); go('auto', r.key); return;
+          }
+          await api('smart/teach', { body: { key: o.dataset.key, ids, pos: true } });
+          const c = cats.find(x => x.key === o.dataset.key);
+          toast(`Ok! Marcadas como "${c ? c.name : ''}". O Lumen vai procurar as parecidas.`);
+          clearSel();
+        } catch (err) { fail(err); }
+      };
+    });
 }
 async function vAlbum(main, id) {
   const j = await api('albums');
@@ -789,6 +852,28 @@ document.addEventListener('click', async e => {
       case 'sel-dl': download([...S.sel]); clearSel(); break;
       case 'sel-share': share([...S.sel]); break;
       case 'sel-trash': await doTrash([...S.sel]); break;
+      case 'sel-sep': await pickSmart([...S.sel]); break;
+      case 'sel-notcat': {
+        const ids = [...S.sel];
+        await api('smart/teach', { body: { key: S.arg, ids, pos: false } });
+        toast(`Ok! ${plural(ids.length, 'foto tirada', 'fotos tiradas')}. O Lumen aprende com isso.`);
+        clearSel(); render(); break;
+      }
+      case 'smart-album': {
+        const c = (S.smart || {}).cat;
+        const name = await promptSheet('Salvar como álbum', c ? c.name : '', 'Criar álbum');
+        if (name) { const r = await api('smart/album', { body: { key: S.arg, name } }); toast(`Álbum "${name}" criado com ${plural(r.n, 'item', 'itens')}`); }
+        break;
+      }
+      case 'smart-rename': {
+        const c = (S.smart || {}).cat;
+        const name = await promptSheet('Renomear categoria', c ? c.name : '', 'Salvar');
+        if (name) { await api('smart/cats/' + S.arg.slice(1), { method: 'PATCH', body: { name } }); render(); }
+        break;
+      }
+      case 'smart-delete':
+        if (await confirmSheet('Apagar esta categoria?', 'Só a categoria some. As fotos continuam na biblioteca.', 'Apagar categoria', true)) { await api('smart/cats/' + S.arg.slice(1), { method: 'DELETE' }); go('albuns'); }
+        break;
       case 'sel-unalbum': { const ids = [...S.sel]; await api(`albums/${S.arg}/remove`, { body: { ids } }); toast(`${plural(ids.length, 'item tirado', 'itens tirados')} do álbum`); clearSel(); render(); break; }
       case 'sel-restore': { const ids = [...S.sel]; await api('restore', { body: { ids } }); toast(plural(ids.length, 'item restaurado', 'itens restaurados')); clearSel(); await refresh(true); break; }
       case 'sel-purge': {
@@ -1028,7 +1113,10 @@ class Viewer {
   }
   moreSheet() {
     const it = this.cur, inAlbum = this.ctx.album;
+    const inSmart = this.ctx.smart;
     sheet(`<button class="opt" data-m="album"><span class="cv">${ic('addalb')}</span>Adicionar a um álbum</button>
+      <button class="opt" data-m="sep"><span class="cv">${ic('label')}</span>Separar em…</button>
+      ${inSmart ? `<button class="opt" data-m="notcat"><span class="cv">${ic('close')}</span>Não é desta categoria</button>` : ''}
       <button class="opt" data-m="dl"><span class="cv">${ic('download')}</span>Baixar o original</button>
       ${inAlbum ? `<button class="opt" data-m="cover"><span class="cv">${ic('star')}</span>Usar como capa do álbum</button><button class="opt" data-m="unalbum"><span class="cv">${ic('close')}</span>Tirar deste álbum</button>` : ''}
       <button class="opt" data-m="info"><span class="cv">${ic('info')}</span>Informações</button>`, (el, close) => {
@@ -1038,6 +1126,8 @@ class Viewer {
         try {
           switch (o.dataset.m) {
             case 'album': await pickAlbum([it.id]); break;
+            case 'sep': await pickSmart([it.id]); break;
+            case 'notcat': await api('smart/teach', { body: { key: inSmart, ids: [it.id], pos: false } }); toast('Ok! Tirada desta categoria.'); this.removeCurrent(); break;
             case 'dl': download([it.id]); break;
             case 'cover': await api('albums/' + inAlbum, { method: 'PATCH', body: { cover: it.id } }); toast('Capa do álbum trocada'); break;
             case 'unalbum': await api(`albums/${inAlbum}/remove`, { body: { ids: [it.id] } }); toast('Tirada do álbum'); this.removeCurrent(); break;
