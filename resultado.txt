@@ -1,0 +1,64 @@
+71 fotos baixadas
+status: pronto  — 2.9s para 71 fotos
+
+ZERO-SHOT: 58/71 certas
+  trabalho: 18/18
+  documentos: 6/13  erros: trabalho(0.37) Thermal paper.jpg | trabalho(0.82) Thermal Paper Slitting Blade.jpg | animais(0.49) Arctocephalus pusillus 2.jpg | objetos(0.42) Sterling DDS 235 USN 82-01518 pic1.jpg | comida(0.25) KFC Linkou Wenhua uniform invoice 201207 | trabalho(0.64) Starbucks Hanzhong Store invoice QT35958 | trabalho(0.34) 
+  lugares: 9/9
+  comida: 6/6
+  animais: 4/6  erros: pessoas(0.56) Kissing Prairie dog edit 3.jpg | lugares(0.80) Sun dog with reflection over Brofjorden.
+  pessoas: 5/6  erros: comida(0.30) Gillis van Tilborgh - Family Portrait - 
+  objetos: 5/6  erros: trabalho(0.50) Upholstering the seats of your own car, 
+  tv: 4/6  erros: trabalho(0.52) Screen time 140811-A-VX503-070.jpg | prints(0.28) Screen time.jpg
+  prints: 1/1
+
+APRENDER com 2 exemplos:
+  max cru: -0.2: p0.10 r1.00 | -0.1: p0.10 r1.00 | 0: p0.10 r1.00 | 0.1: p0.10 r1.00 | 0.2: p0.10 r1.00 | 0.25: p0.10 r1.00 | 0.3: p0.10 r1.00 | 0.35: p0.10 r0.96 | 0.4: p0.12 r0.93 | 0.45: p0.15 r0.85 | 0.5: p0.20 r0.67 | 0.55: p0.30 r0.50 | 0.6: p0.45 r0.31 | 0.65: p0.73 r0.20 | 0.7: p1.00 r0.07
+  max centrado: -0.2: p0.10 r1.00 | -0.1: p0.11 r1.00 | 0: p0.17 r0.94 | 0.1: p0.28 r0.70 | 0.2: p0.43 r0.43 | 0.25: p0.50 r0.30 | 0.3: p0.56 r0.26 | 0.35: p0.64 r0.17 | 0.4: p0.60 r0.11 | 0.45: p0.63 r0.09 | 0.5: p1.00 r0.07 | 0.55: p1.00 r0.04 | 0.6: p1.00 r0.02 | 0.65: p0.00 r0.00 | 0.7: p0.00 r0.00
+  centroide centrado: -0.2: p0.10 r1.00 | -0.1: p0.14 r0.98 | 0: p0.22 r0.87 | 0.1: p0.41 r0.61 | 0.2: p0.59 r0.41 | 0.25: p0.70 r0.35 | 0.3: p0.87 r0.24 | 0.35: p0.89 r0.15 | 0.4: p1.00 r0.06 | 0.45: p1.00 r0.04 | 0.5: p1.00 r0.02 | 0.55: p0.00 r0.00 | 0.6: p0.00 r0.00 | 0.65: p0.00 r0.00 | 0.7: p0.00 r0.00
+
+APRENDER com 4 exemplos:
+  max cru: -0.2: p0.07 r1.00 | -0.1: p0.07 r1.00 | 0: p0.07 r1.00 | 0.1: p0.07 r1.00 | 0.2: p0.07 r1.00 | 0.25: p0.07 r1.00 | 0.3: p0.07 r1.00 | 0.35: p0.07 r0.97 | 0.4: p0.08 r0.97 | 0.45: p0.10 r0.97 | 0.5: p0.14 r0.82 | 0.55: p0.25 r0.74 | 0.6: p0.40 r0.61 | 0.65: p0.78 r0.47 | 0.7: p1.00 r0.26
+  max centrado: -0.2: p0.07 r1.00 | -0.1: p0.07 r1.00 | 0: p0.09 r0.95 | 0.1: p0.18 r0.92 | 0.2: p0.36 r0.74 | 0.25: p0.51 r0.61 | 0.3: p0.61 r0.53 | 0.35: p0.79 r0.50 | 0.4: p0.75 r0.32 | 0.45: p0.77 r0.26 | 0.5: p1.00 r0.21 | 0.55: p1.00 r0.16 | 0.6: p1.00 r0.11 | 0.65: p1.00 r0.11 | 0.7: p1.00 r0.05
+  centroide centrado: -0.2: p0.08 r1.00 | -0.1: p0.10 r0.95 | 0: p0.20 r0.92 | 0.1: p0.42 r0.79 | 0.2: p0.74 r0.61 | 0.25: p0.84 r0.55 | 0.3: p0.90 r0.47 | 0.35: p0.94 r0.39 | 0.4: p0.92 r0.32 | 0.45: p1.00 r0.18 | 0.5: p1.00 r0.05 | 0.55: p1.00 r0.03 | 0.6: p1.00 r0.03 | 0.65: p0.00 r0.00 | 0.7: p0.00 r0.00
+
+CATEGORIAS FINAIS (Bichos = categoria nova com 2 exemplos):
+  Trabalho: 23 -> documentos,tv,objetos,documentos,documentos,documentos,trabalho,trabalho,trabalho,trabalho,trabalho,trabalho,trabalho,trabalho,trabalho,trabalho,trabalho,trabalho,trabalho,trabalho,trabalho,trabalho,trabalho
+  TV, filmes e jogos: 4 -> tv,tv,tv,tv
+  Documentos e papéis: 6 -> documentos,documentos,documentos,documentos,documentos,documentos
+  Prints de tela: 1 -> prints
+  Pessoas: 6 -> pessoas,pessoas,pessoas,pessoas,pessoas,animais
+  Lugares: 10 -> animais,lugares,lugares,lugares,lugares,lugares,lugares,lugares,lugares,lugares
+  Comida: 6 -> comida,comida,comida,comida,comida,comida
+  Animais: 5 -> animais,animais,animais,animais,documentos
+  Objetos: 6 -> objetos,objetos,objetos,objetos,objetos,documentos
+  Bichos: 6 -> animais,animais,animais,animais,animais,documentos
+===== LUGARES =====
+geo: 172351 lugares, 9.6 MB
+ok  -23.5505,-46.6333 -> São Paulo, SP (Se)  [esperado São Paulo, SP]
+ok  -23.6011,-46.6639 -> São Paulo, SP (Moema)  [esperado São Paulo, SP]
+ok  -22.9056,-47.0608 -> Campinas, SP  [esperado Campinas, SP]
+ok  -22.9068,-43.1729 -> Rio de Janeiro, RJ  [esperado Rio de Janeiro, RJ]
+ok  -27.5954,-48.548 -> Florianópolis, SC  [esperado Florianópolis, SC]
+ok  -15.7939,-47.8828 -> Brasília, DF (Plano Piloto)  [esperado Brasília, DF]
+ok  -30.0346,-51.2177 -> Porto Alegre, RS  [esperado Porto Alegre, RS]
+ok  48.8566,2.3522 -> Paris, França (Paris 04 Hôtel-de-Ville)  [esperado Paris, França]
+ok  40.7128,-74.006 -> New York City, Estados Unidos  [esperado New York]
+ok  0,-30 -> null  [esperado null]
+GEO: 10/10
+===== ROSTOS =====
+18 fotos (+ 18 cópias alteradas)
+[0;93m2026-12-08 19:44:05.281622555 [W:onnxruntime:onnxruntime-node, device_discovery.cc:146 GetPciBusId] Skipping pci_bus_id for PCI path at "/sys/devices/LNXSYSTM:00/LNXSYBUS:00/ACPI0004:00/MSFT1000:00/5620e0c7-8062-4dce-aeb7-520c7ef76171" because filename "5620e0c7-8062-4dce-aeb7-520c7ef76171" did not match expected pattern of [0-9a-f]+:[0-9a-f]+:[0-9a-f]+[.][0-9a-f]+[m
+status: pronto  — 2.1s
+rostos achados: 95; por foto: 4 4 10 10 1 0 1 1 1 1 0 0 1 1 1 1 1 1 6 5 3 0 1 0 0 0 0 0 11 11 0 0 19 0 0 0
+
+SEMELHANÇA mesma pessoa (cópia): min 0.17 p10 0.83 mediana 0.93  (n=36)
+SEMELHANÇA pessoas diferentes:   mediana 0.02 p99 0.20 max 0.31  (n=3782)
+  limiar 0.3: 35/36 juntas certo, 1/3782 misturadas
+  limiar 0.35: 35/36 juntas certo, 0/3782 misturadas
+  limiar 0.4: 35/36 juntas certo, 0/3782 misturadas
+  limiar 0.45: 35/36 juntas certo, 0/3782 misturadas
+  limiar 0.5: 35/36 juntas certo, 0/3782 misturadas
+  limiar 0.55: 35/36 juntas certo, 0/3782 misturadas
+
+AGRUPAMENTO: 35/36 rostos da cópia caíram na mesma pessoa do original; 41 pessoas para 95 rostos
