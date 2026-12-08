@@ -782,6 +782,8 @@ route('GET', '/api/thumb/:id', async (req, res, p) => {
   let r = rowById(p.id, req.user);
   if (r.state === 0) r = await ensure(r.id);
   const tp = thumbPath(r.id);
+  // miniatura sumiu (ex.: backup restaurado sem as miniaturas): faz de novo
+  if (r.state === 1 && !fs.existsSync(tp)) { st('UPDATE media SET state=0 WHERE id=?').run(r.id); r = await ensure(r.id); }
   if (!fs.existsSync(tp)) {
     res.writeHead(200, { 'Content-Type': 'image/svg+xml', 'Cache-Control': 'no-store' });
     return res.end(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="#222833"/><text x="5" y="6.4" font-size="4" text-anchor="middle" fill="#7a8599">?</text></svg>`);
