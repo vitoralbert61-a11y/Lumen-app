@@ -1,0 +1,28 @@
+name: Teste da separação por IA
+
+on:
+  push:
+    branches: [main]
+    paths: ['server/smart.js', 'server/test/**', '.github/workflows/teste-ia.yml']
+  workflow_dispatch:
+
+jobs:
+  teste:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Instalar
+        working-directory: server
+        env:
+          ONNXRUNTIME_NODE_INSTALL: skip
+        run: npm ci
+      - uses: actions/cache@v4
+        with:
+          path: server/test/dados/modelos
+          key: modelo-clip-b32-q8
+      - name: Testar com fotos reais
+        working-directory: server
+        run: node --disable-warning=ExperimentalWarning test/smart-test.js

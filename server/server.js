@@ -291,6 +291,7 @@ async function pump() {
       await Promise.all(rows.map(r => ensure(r.id)));
     }
   } finally { pumping = false; }
+  if (typeof smart !== 'undefined') smart.work();
 }
 
 // ---------------- varredura da pasta ----------------
@@ -350,6 +351,7 @@ async function scan() {
 }
 function removeRow(id) {
   st('DELETE FROM media WHERE id=?').run(id);
+  if (typeof smart !== 'undefined') smart.forgetMedia(id);
   st('DELETE FROM album_items WHERE media=?').run(id);
   st('UPDATE albums SET cover=NULL WHERE cover=?').run(id);
   fsp.unlink(thumbPath(id)).catch(() => { });
@@ -594,6 +596,11 @@ function diskInfo() {
   } catch { return { free: 0, total: 0 }; }
 }
 
+const smart = require('./smart').init({
+  db, st, DATA, thumbPath, bump: () => bump(), log: (...a) => console.log(...a),
+  busy: () => !!st('SELECT 1 FROM media WHERE state=0 LIMIT 1').get(),
+});
+
 const routes = [];
 function route(method, pattern, fn, open = false) {
   const keys = [];
@@ -694,6 +701,8 @@ route('DELETE', '/api/users/:id', async (req, res, p, url) => {
   }
   for (const a of st('SELECT id FROM albums WHERE owner=?').all(u.id)) st('DELETE FROM album_items WHERE album=?').run(a.id);
   st('DELETE FROM albums WHERE owner=?').run(u.id);
+  st('DELETE FROM smart_cats WHERE owner=?').run(u.id);
+  st('DELETE FROM smart_ex WHERE owner=?').run(u.id);
   st('DELETE FROM sessions WHERE user=?').run(u.id);
   st('DELETE FROM users WHERE id=?').run(u.id);
   loadUsers();
@@ -708,6 +717,11 @@ route('GET', '/api/media', (req, res, p, url) => {
   else if (sp.get('album')) {
     ownAlbum(req.user, sp.get('album'));
     rows = st(`SELECT ${listCols.split(',').map(c => 'm.' + c).join(',')} FROM album_items a JOIN media m ON m.id=a.media WHERE a.album=? AND m.owner=? AND m.trashed IS NULL ORDER BY m.taken DESC`).all(+sp.get('album'), U);
+  }
+  else if (sp.get('smart')) {
+    const list = smart.assign(U, rev).get(sp.get('smart')) || [];
+    const set = new Set(list);
+    rows = st(`SELECT ${listCols} FROM media WHERE owner=? AND trashed IS NULL ORDER BY taken DESC, id DESC`).all(U).filter(r => set.has(r.id));
   }
   else if (sp.get('folder') != null) {
     const f = sp.get('folder');
@@ -905,6 +919,60 @@ route('GET', '/api/stats', (req, res) => {
 });
 route('POST', '/api/rescan', (req, res) => { scan(); send(res, 200, { ok: true }); });
 
+// ---------------- separação automática (IA) ----------------
+route('GET', '/api/smart', (req, res) => {
+  const U = req.user.id;
+  const map = smart.assign(U, rev);
+  const cats = smart.cats(U).map(c => {
+    const ids = map.get(c.key) || [];
+    return Object.assign(c, { count: ids.length, cover: ids[0] || null });
+  });
+  send(res, 200, Object.assign({ status: smart.S.status, error: smart.S.error, cats }, smart.counts(U)));
+});
+route('POST', '/api/smart/teach', async (req, res) => {
+  const b = await readJson(req);
+  if (!smart.isKey(req.user.id, String(b.key))) throw httpErr(404, 'categoria não existe');
+  const list = own(req.user, ids(b));
+  smart.teach(req.user.id, String(b.key), list, b.pos !== false);
+  send(res, 200, { ok: true, n: list.length });
+});
+route('POST', '/api/smart/cats', async (req, res) => {
+  const b = await readJson(req);
+  const name = String(b.name || '').trim().slice(0, 60);
+  if (!name) throw httpErr(400, 'Escreva o nome da categoria');
+  const id = Number(st('INSERT INTO smart_cats(owner,name,created) VALUES(?,?,?)').run(req.user.id, name, Date.now()).lastInsertRowid);
+  smart.teach(req.user.id, 'c' + id, own(req.user, ids(b)), true);
+  send(res, 200, { ok: true, key: 'c' + id });
+});
+route('PATCH', '/api/smart/cats/:id', async (req, res, p) => {
+  const b = await readJson(req);
+  const name = String(b.name || '').trim().slice(0, 60);
+  if (name) st('UPDATE smart_cats SET name=? WHERE id=? AND owner=?').run(name, +p.id, req.user.id);
+  bump();
+  send(res, 200, { ok: true });
+});
+route('DELETE', '/api/smart/cats/:id', (req, res, p) => {
+  st('DELETE FROM smart_cats WHERE id=? AND owner=?').run(+p.id, req.user.id);
+  st('DELETE FROM smart_ex WHERE owner=? AND cat=?').run(req.user.id, 'c' + (+p.id));
+  smart.S.cache.delete(req.user.id);
+  bump();
+  send(res, 200, { ok: true });
+});
+// transforma a categoria num álbum comum
+route('POST', '/api/smart/album', async (req, res) => {
+  const b = await readJson(req);
+  const key = String(b.key);
+  if (!smart.isKey(req.user.id, key)) throw httpErr(404, 'categoria não existe');
+  const list = smart.assign(req.user.id, rev).get(key) || [];
+  const cat = smart.cats(req.user.id).find(c => c.key === key);
+  const name = String(b.name || cat.name).trim().slice(0, 120);
+  const id = Number(st('INSERT INTO albums(name,created,owner) VALUES(?,?,?)').run(name, Date.now(), req.user.id).lastInsertRowid);
+  for (const m of list) st('INSERT OR IGNORE INTO album_items(album,media,added) VALUES(?,?,?)').run(id, m, Date.now());
+  bump();
+  send(res, 200, { ok: true, id, n: list.length });
+});
+
+
 async function staticFile(req, res, pathname) {
   let p = decodeURIComponent(pathname);
   if (p === '/') p = '/index.html';
@@ -951,6 +1019,7 @@ server.listen(PORT, () => {
   scan();
   autoEmptyTrash();
   setInterval(scan, SCAN_MIN * 60000);
+  setInterval(() => smart.work(), 5 * 60000);
   setInterval(autoEmptyTrash, 6 * 3600000);
 });
 for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { server.close(); try { db.close(); } catch { } process.exit(0); });

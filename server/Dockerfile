@@ -9,8 +9,13 @@ RUN apt-get update \
 
 WORKDIR /app
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev && npm cache clean --force
-COPY server.js ./
+# o onnxruntime já vem com os binários; tira o que não é deste processador
+RUN ONNXRUNTIME_NODE_INSTALL=skip npm ci --omit=dev && npm cache clean --force \
+ && rm -rf node_modules/onnxruntime-web \
+ && A="$(case "$(uname -m)" in aarch64) echo arm64;; *) echo x64;; esac)" \
+ && find node_modules/onnxruntime-node/bin/napi-v6 -mindepth 1 -maxdepth 1 ! -name linux -exec rm -rf {} + \
+ && find node_modules/onnxruntime-node/bin/napi-v6/linux -mindepth 1 -maxdepth 1 ! -name "$A" -exec rm -rf {} +
+COPY server.js smart.js ./
 COPY public ./public
 
 ENV NODE_ENV=production PORT=4700 PHOTOS_DIR=/fotos DATA_DIR=/data TZ=America/Sao_Paulo
