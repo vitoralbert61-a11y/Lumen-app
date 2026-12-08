@@ -2,7 +2,7 @@
 /* Lumen — galeria de fotos do Umbrel */
 (() => {
 const N = window.LumenNative || null;          // presente dentro do app Android
-const VERSION = '1.3.1';
+const VERSION = '1.4';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -435,11 +435,11 @@ async function render() {
   if (S.view) S.scroll[prev] = scrollY;
   if (prev !== r.view + '/' + r.arg) clearSel();
   S.view = r.view; S.arg = r.arg;
-  $$('.nav button').forEach(b => b.classList.toggle('on', b.dataset.v === ({ album: 'albuns', auto: 'albuns', pessoas: 'albuns', pessoa: 'albuns', favoritos: 'albuns', lixeira: 'albuns', videos: 'albuns', pasta: 'pastas', busca: 'fotos' }[r.view] || r.view)));
+  $$('.nav button').forEach(b => b.classList.toggle('on', b.dataset.v === ({ album: 'albuns', auto: 'albuns', pessoas: 'albuns', pessoa: 'albuns', lugares: 'albuns', lugar: 'albuns', mapa: 'albuns', favoritos: 'albuns', lixeira: 'albuns', videos: 'albuns', pasta: 'pastas', busca: 'fotos' }[r.view] || r.view)));
   if (S.grid) { S.grid.destroy(); S.grid = null; }
   setupScrub(null);
   const main = $('#main');
-  const views = { fotos: vPhotos, albuns: vAlbums, album: vAlbum, auto: vAuto, pessoas: vPeople, pessoa: vPerson, pastas: vFolders, pasta: vFolder, favoritos: vFavs, videos: vVideos, lixeira: vTrash, busca: vSearch, ajustes: vSettings };
+  const views = { fotos: vPhotos, albuns: vAlbums, album: vAlbum, auto: vAuto, pessoas: vPeople, pessoa: vPerson, lugares: vPlaces, lugar: vPlace, mapa: vMap, pastas: vFolders, pasta: vFolder, favoritos: vFavs, videos: vVideos, lixeira: vTrash, busca: vSearch, ajustes: vSettings };
   const fn = views[r.view] || vPhotos;
   main.onclick = null;
   main.replaceChildren();
@@ -469,28 +469,16 @@ async function vPhotos(main) {
     main.innerHTML = emptyBox('photo', 'Nenhuma foto ainda', N ? 'Ligue o backup do celular em Ajustes ou toque em ⬆ para enviar.' : `Toque em ⬆ para enviar fotos, ou coloque arquivos na pasta Fotos / ${S.me ? S.me.folder : ''} do Umbrel.`);
     return;
   }
-  const mem = memories();
-  if (mem.length) {
-    const box = document.createElement('div');
-    box.className = 'memories';
-    box.innerHTML = mem.map((m, i) => `<div class="mem" data-i="${i}"><img src="${thumb(m.items[0].id)}" alt=""><span>${esc(m.label)}</span></div>`).join('');
-    box.onclick = e => { const c = e.target.closest('.mem'); if (c) openViewer(mem[+c.dataset.i].items, 0, {}); };
-    main.append(box);
-  }
+  const box = document.createElement('div');
+  box.className = 'memories';
+  main.append(box);
   gridView(main, S.all, { group: 'day' });
-}
-function memories() {
-  const now = D(nowWall()), m = now.getUTCMonth(), d = now.getUTCDate(), y = now.getUTCFullYear();
-  const by = new Map();
-  for (const it of S.all) {
-    const x = D(it.t);
-    if (x.getUTCMonth() === m && x.getUTCDate() === d && x.getUTCFullYear() < y) {
-      const k = x.getUTCFullYear();
-      if (!by.has(k)) by.set(k, []);
-      by.get(k).push(it);
-    }
-  }
-  return [...by.entries()].sort((a, b) => b[0] - a[0]).map(([yr, items]) => ({ label: y - yr === 1 ? 'Há 1 ano' : `Há ${y - yr} anos`, items }));
+  api('memories').then(r => {
+    S.memories = r.memories;
+    if (!r.memories.length || !box.isConnected) { box.remove(); return; }
+    box.innerHTML = r.memories.map((m, i) => `<div class="mem" data-i="${i}"><img src="${thumb(m.cover)}" alt=""><span>${esc(m.title)}<small>${esc(m.kind === 'dia' ? m.subtitle : m.kind === 'viagem' ? 'Viagem' : m.kind === 'mes' ? 'Resumo do mês' : 'Pessoa')}</small></span></div>`).join('');
+    box.onclick = e => { const c = e.target.closest('.mem'); if (c) openStory(S.memories[+c.dataset.i]); };
+  }).catch(() => box.remove());
 }
 
 // ---------- Álbuns ----------
@@ -500,12 +488,12 @@ async function vAlbums(main) {
   S.albums = j.albums;
   if (!S.loaded) await loadAll();
   const favs = S.all.filter(x => x.f), vids = S.all.filter(x => x.k === 1);
-  let sm = null, pp = null;
-  try { [sm, pp] = await Promise.all([api('smart').catch(() => null), api('people').catch(() => null)]); S.smartData = sm; } catch { }
+  let sm = null, pp = null, pl = null;
+  try { [sm, pp, pl] = await Promise.all([api('smart').catch(() => null), api('people').catch(() => null), api('places').catch(() => null)]); S.smartData = sm; } catch { }
   clearTimeout(S.albTimer);
   const busy = x => x && (x.status === 'baixando' || x.status === 'analisando' || (x.total && x.done < x.total && x.status !== 'erro'));
   if (busy(sm) || busy(pp)) S.albTimer = setTimeout(() => { if (S.view === 'albuns' && !S.selecting && !sheets.length && !viewer) { const y = scrollY; render().then(() => scrollTo(0, y)); } }, 6000);
-  main.innerHTML = peopleSection(pp) + smartSection(sm) + `<div class="chips">
+  main.innerHTML = peopleSection(pp) + placesSection(pl) + smartSection(sm) + `<div class="chips">
       <button class="chip" data-go="favoritos">${ic('heart')}Favoritos <span style="color:var(--mut)">${favs.length}</span></button>
       <button class="chip" data-go="videos">${ic('video')}Vídeos <span style="color:var(--mut)">${vids.length}</span></button>
       <button class="chip" data-go="lixeira">${ic('trash')}Lixeira</button>
@@ -517,6 +505,7 @@ async function vAlbums(main) {
     const c = e.target.closest('[data-alb]'); if (c) return go('album', c.dataset.alb);
     const k = e.target.closest('[data-auto]'); if (k) return go('auto', k.dataset.auto);
     const pe = e.target.closest('[data-person]'); if (pe) return go('pessoa', pe.dataset.person);
+    const pl2 = e.target.closest('[data-place]'); if (pl2) return go('lugar', pl2.dataset.place);
     const g = e.target.closest('[data-go]'); if (g) return go(g.dataset.go);
   };
 }
@@ -567,6 +556,53 @@ async function pickPerson(title, excludeId) {
       obs.observe(document.body, { childList: true });
     });
   });
+}
+// ---------- Lugares ----------
+function placeCard(p) { return `<div class="card" data-place="${esc(p.key)}"><div class="cv"><img src="${thumb(p.cover)}" alt="" loading="lazy"></div><div class="nm">${esc(p.label)}</div><div class="ct">${plural(p.n, 'item', 'itens')}</div></div>`; }
+function placesSection(pl) {
+  if (!pl || !pl.places.length) return '';
+  return `<h3 class="sec">${ic('pin')}Lugares<span class="sec-acts"><button class="chip sm" data-go="mapa">Mapa</button><button class="chip sm" data-go="lugares">Ver todos</button></span></h3>
+    <div class="cards row">${pl.places.slice(0, 20).map(placeCard).join('')}</div>`;
+}
+async function vPlaces(main) {
+  setBar(topBar('Lugares', { back: true, actions: btn('go-map', 'pin', 'Ver no mapa') }));
+  const pl = await api('places');
+  if (!pl.places.length) { main.innerHTML = emptyBox('pin', 'Nenhum lugar ainda', pl.total ? 'Descobrindo as cidades das fotos…' : 'As fotos precisam ter a localização (GPS) ligada na câmera do celular.'); return; }
+  // agrupa por país/estado
+  const groups = new Map();
+  for (const p of pl.places) { const g = p.cc === 'BR' ? (p.state ? `${p.state} · Brasil` : 'Brasil') : p.label.split(', ').pop(); if (!groups.has(g)) groups.set(g, []); groups.get(g).push(p); }
+  main.innerHTML = [...groups].map(([g, ps]) => `<h3 class="sec">${esc(g)}</h3><div class="cards">${ps.map(placeCard).join('')}</div>`).join('');
+  main.onclick = e => { const c = e.target.closest('[data-place]'); if (c) go('lugar', c.dataset.place); };
+}
+async function vPlace(main, key) {
+  const r = await api('media?place=' + encodeURIComponent(key));
+  const items = r.items.map(toItem);
+  const [cc, state, city] = key.split('|');
+  setBar(topBar(city || 'Lugar', { back: true, actions: btn('go-map', 'pin', 'Ver no mapa') }));
+  main.innerHTML = `<div class="head"><p>${esc(cc === 'BR' ? `${state ? state + ' · ' : ''}Brasil` : '')} ${plural(items.length, 'item', 'itens')}</p></div>`;
+  if (!items.length) { main.insertAdjacentHTML('beforeend', emptyBox('pin', 'Nenhuma foto aqui', '')); return; }
+  gridView(main, items, { group: 'day' });
+}
+async function vMap(main) {
+  setBar(topBar('Mapa', { back: true }));
+  main.innerHTML = '<div id="map" class="map"></div>';
+  if (!window.L) {
+    await new Promise((ok, bad) => {
+      const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = '/vendor/leaflet/leaflet.css'; document.head.append(css);
+      const js = document.createElement('script'); js.src = '/vendor/leaflet/leaflet.js'; js.onload = ok; js.onerror = bad; document.head.append(js);
+    });
+  }
+  const pl = await api('places');
+  const map = L.map('map', { zoomControl: true, attributionControl: true });
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18, attribution: '© OpenStreetMap' }).addTo(map);
+  const pts = [];
+  for (const p of pl.places) {
+    const r = Math.min(34, 12 + Math.sqrt(p.n) * 2.2);
+    const icon = L.divIcon({ className: 'pin-ph', iconSize: [r * 2, r * 2], html: `<img src="${thumb(p.cover)}" alt=""><b>${p.n}</b>` });
+    L.marker([p.lat, p.lon], { icon }).addTo(map).on('click', () => go('lugar', p.key));
+    pts.push([p.lat, p.lon]);
+  }
+  if (pts.length) map.fitBounds(pts, { padding: [40, 40], maxZoom: 12 }); else map.setView([-15, -50], 4);
 }
 function smartStatus(sm) {
   if (!sm) return '';
@@ -908,6 +944,7 @@ document.addEventListener('click', async e => {
       case 'sel-share': share([...S.sel]); break;
       case 'sel-trash': await doTrash([...S.sel]); break;
       case 'sel-sep': await pickSmart([...S.sel]); break;
+      case 'go-map': go('mapa'); break;
       case 'faces-rescan': { b.classList.add('spinning'); const r = await api('people/rescan', { body: {} }); toast(r.n ? `Procurando rostos de novo em ${plural(r.n, 'foto', 'fotos')}…` : 'Procurando rostos nas fotos novas…'); setTimeout(() => render(), 1500); break; }
       case 'smart-rescan': { b.classList.add('spinning'); await api('smart/rescan', { body: {} }); toast('Analisando as fotos de novo…'); setTimeout(() => render(), 1500); break; }
       case 'sel-notperson': {
@@ -1139,7 +1176,7 @@ class Viewer {
       <div class="row">${ic(d.kind ? 'video' : 'photo')}<div>${esc(d.name)}<small>${[mp ? mp.toFixed(1).replace('.', ',') + ' MP' : '', d.width ? d.width + ' × ' + d.height : '', bytes(d.size), d.duration ? dur(d.duration) : ''].filter(Boolean).join(' · ')}</small></div></div>
       ${d.camera ? `<div class="row">${ic('camera')}<div>${esc(d.camera)}</div></div>` : ''}
       <div class="row">${ic('folder')}<div>Fotos${folder ? ' / ' + esc(folder.split('/').join(' / ')) : ''}<small>${d.device ? 'Backup de ' + esc(d.device) + ' · ' : ''}adicionado ${shortDate(d.added - new Date().getTimezoneOffset() * 60000)}</small></div></div>
-      ${d.lat != null ? `<div class="row">${ic('pin')}<div><a href="https://www.openstreetmap.org/?mlat=${d.lat}&mlon=${d.lon}#map=16/${d.lat}/${d.lon}" target="_blank" rel="noopener">Ver no mapa</a><small>${d.lat.toFixed(5)}, ${d.lon.toFixed(5)}</small></div></div>` : ''}
+      ${d.lat != null ? `<div class="row">${ic('pin')}<div>${d.place ? `<a href="#/lugar/${encodeURIComponent(d.placeKey)}" data-v="goalbum">${esc(d.place)}</a>${d.area ? `<small>${esc(d.area)}</small>` : ''}` : 'Local da foto'}<small><a href="https://www.openstreetmap.org/?mlat=${d.lat}&mlon=${d.lon}#map=16/${d.lat}/${d.lon}" target="_blank" rel="noopener">Ver no mapa</a> · ${d.lat.toFixed(4)}, ${d.lon.toFixed(4)}</small></div></div>` : ''}
       ${d.people && d.people.length ? `<h4>Pessoas</h4><div class="faces">${d.people.map(p => `<a class="face" href="#/pessoa/${p.id}" data-v="goalbum"><span class="av"><img src="/api/face/${p.face}" alt=""></span><span class="fn">${esc(p.name || 'Quem é?')}</span></a>`).join('')}</div>` : ''}
       ${d.albums.length ? `<h4>Álbuns</h4>${d.albums.map(a => `<div class="row">${ic('albums')}<div><a href="#/album/${a.id}" data-v="goalbum">${esc(a.name)}</a></div></div>`).join('')}` : ''}`;
   }
@@ -1354,6 +1391,76 @@ class Viewer {
   }
 }
 
+// ---------------- lembranças (stories) ----------------
+let story = null;
+function openStory(m) {
+  if (story) story.close();
+  const el = document.createElement('div');
+  el.className = 'story';
+  const slides = [{ title: true, id: m.cover }, ...m.ids.map(id => ({ id }))];
+  el.innerHTML = `<div class="st-bars">${slides.map(() => '<i><b></b></i>').join('')}</div>
+    <button class="ib st-x" title="Fechar">${ic('close')}</button>
+    <div class="st-img"></div><div class="st-title"><h2>${esc(m.title)}</h2><p>${esc(m.subtitle)}</p></div>
+    <div class="st-acts"><button class="chip" data-s="all">${ic('photo')}Ver as fotos</button><button class="chip" data-s="album">${ic('addalb')}Salvar como álbum</button></div>`;
+  document.body.append(el);
+  document.body.style.overflow = 'hidden';
+  const bars = $$('.st-bars b', el), box = $('.st-img', el), title = $('.st-title', el);
+  let i = 0, t0 = 0, paused = false, raf = 0, left = 0;
+  const DUR = 4500;
+  const pre = new Map();
+  const load = k => { const s = slides[k]; if (s && !pre.has(k)) { const im = new Image(); im.src = `/api/preview/${s.id}`; pre.set(k, im); } };
+  const show = k => {
+    i = Math.max(0, Math.min(k, slides.length - 1));
+    bars.forEach((b, j) => { b.style.width = j < i ? '100%' : '0%'; });
+    load(i); load(i + 1); load(i + 2);
+    const im = document.createElement('img');
+    im.src = `/api/preview/${slides[i].id}`;
+    im.className = 'kb' + (i % 2 ? ' kb2' : '');
+    box.replaceChildren(im);
+    title.style.display = slides[i].title ? '' : 'none';
+    el.classList.toggle('first', !!slides[i].title);
+    left = DUR; t0 = performance.now();
+  };
+  const tick = now => {
+    if (!el.isConnected) return;
+    if (!paused) {
+      const p = Math.min(1, 1 - (left - (now - t0)) / DUR);
+      bars[i].style.width = (p * 100) + '%';
+      if (p >= 1) { if (i < slides.length - 1) show(i + 1); else { paused = true; el.classList.add('end'); } }
+    }
+    raf = requestAnimationFrame(tick);
+  };
+  const pause = on => { if (on && !paused) { left -= performance.now() - t0; paused = true; } else if (!on && paused && !el.classList.contains('end')) { t0 = performance.now(); paused = false; } };
+  let downAt = 0;
+  el.addEventListener('pointerdown', e => { if (e.target.closest('button')) return; downAt = Date.now(); pause(true); });
+  el.addEventListener('pointerup', e => {
+    if (e.target.closest('button')) return;
+    const held = Date.now() - downAt > 300;
+    pause(false);
+    if (held) return;
+    el.classList.remove('end');
+    if (e.clientX < innerWidth * 0.3) show(i - 1); else show(i + 1 < slides.length ? i + 1 : i);
+    paused = false;
+  });
+  const close = () => { cancelAnimationFrame(raf); el.remove(); document.body.style.overflow = ''; story = null; document.removeEventListener('keydown', key); };
+  const key = e => { if (e.key === 'Escape') close(); else if (e.key === 'ArrowRight') show(i + 1); else if (e.key === 'ArrowLeft') show(i - 1); else if (e.key === ' ') pause(!paused); };
+  document.addEventListener('keydown', key);
+  $('.st-x', el).onclick = close;
+  $('.st-acts', el).onclick = async e => {
+    const b = e.target.closest('[data-s]'); if (!b) return;
+    if (b.dataset.s === 'all') { close(); openViewer(m.ids.map(id => S.byId.get(id)).filter(Boolean), 0, {}); }
+    else {
+      pause(true);
+      const name = await promptSheet('Salvar como álbum', m.title, 'Criar álbum');
+      if (name) { await api('albums', { body: { name, ids: m.ids } }); toast(`Álbum "${name}" criado`); }
+      pause(false);
+    }
+  };
+  story = { close };
+  show(0);
+  raf = requestAnimationFrame(tick);
+}
+
 // ---------------- envio de fotos pelo navegador ----------------
 const Up = {
   q: [], active: 0, total: 0, done: 0, dups: 0, errs: 0, bytesTotal: 0, bytesDone: 0, cur: new Map(), box: null,
@@ -1433,6 +1540,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) refr
 // botão voltar do Android: devolve true se tratou aqui
 window.__lumenBack = () => {
   if (sheets.length) { sheets[sheets.length - 1](); return true; }
+  if (story) { story.close(); return true; }
   if (viewer) { const box = viewer.el && viewer.el.querySelector('.info.open'); if (box) box.classList.remove('open'); else viewer.close(); return true; }
   if (S.selecting) { clearSel(); return true; }
   if (S.view && S.view !== 'fotos') { if (history.state && history.state.root) go('fotos'); else history.back(); return true; }

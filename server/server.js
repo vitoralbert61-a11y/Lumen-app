@@ -34,7 +34,7 @@ const MIME = {
   '.mp4': 'video/mp4', '.mov': 'video/quicktime', '.m4v': 'video/mp4', '.3gp': 'video/3gpp', '.webm': 'video/webm',
   '.mkv': 'video/x-matroska', '.avi': 'video/x-msvideo', '.mts': 'video/mp2t',
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
-  '.svg': 'image/svg+xml', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.ico': 'image/x-icon',
+  '.svg': 'image/svg+xml', '.map': 'application/json', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.ico': 'image/x-icon',
 };
 const BROWSER_IMG = new Set(['.jpg', '.jpeg', '.png', '.webp', '.gif', '.avif', '.bmp']);
 
@@ -80,6 +80,8 @@ function addCol(table, col, type) {
 addCol('media', 'owner', 'INTEGER');
 addCol('albums', 'owner', 'INTEGER');
 addCol('sessions', 'user', 'INTEGER');
+addCol('media', 'place', 'TEXT');
+addCol('media', 'place_area', 'TEXT');
 db.exec(`CREATE INDEX IF NOT EXISTS media_owner ON media(owner, taken); DELETE FROM sessions WHERE user IS NULL;`);
 const q = {};
 function st(sql) { return q[sql] || (q[sql] = db.prepare(sql)); }
@@ -291,7 +293,7 @@ async function pump() {
       await Promise.all(rows.map(r => ensure(r.id)));
     }
   } finally { pumping = false; }
-  if (typeof smart !== 'undefined') { smart.work(); faces.work(); }
+  if (typeof smart !== 'undefined') { fillPlaces(); smart.work(); faces.work(); }
 }
 
 // ---------------- varredura da pasta ----------------
@@ -596,6 +598,18 @@ function diskInfo() {
   } catch { return { free: 0, total: 0 }; }
 }
 
+const geo = require('./geo');
+const memories = require('./memories');
+/** descobre a cidade das fotos com GPS que ainda não têm lugar */
+function fillPlaces() {
+  if (!geo.ready()) return;
+  const rows = st('SELECT id, lat, lon FROM media WHERE lat IS NOT NULL AND place IS NULL LIMIT 5000').all();
+  for (const r of rows) {
+    const p = geo.placeOf(r.lat, r.lon);
+    st('UPDATE media SET place=?, place_area=? WHERE id=?').run(p ? p.key : '', p ? p.area : '', r.id);
+  }
+  if (rows.length) bump();
+}
 const smart = require('./smart').init({
   db, st, DATA, thumbPath, bump: () => bump(), log: (...a) => console.log(...a),
   mediaWithFaces: owner => faces.mediaWithFaces(owner),
@@ -731,6 +745,14 @@ route('GET', '/api/media', (req, res, p, url) => {
     const set = new Set(list);
     rows = st(`SELECT ${listCols} FROM media WHERE owner=? AND trashed IS NULL ORDER BY taken DESC, id DESC`).all(U).filter(r => set.has(r.id));
   }
+  else if (sp.get('place')) {
+    rows = st(`SELECT ${listCols} FROM media WHERE owner=? AND trashed IS NULL AND place=? ORDER BY taken DESC`).all(U, sp.get('place'));
+  }
+  else if (sp.get('ids')) {
+    const want = sp.get('ids').split(',').map(Number).filter(Number.isInteger).slice(0, 500);
+    const byId = new Map(st(`SELECT ${listCols} FROM media WHERE owner=? AND trashed IS NULL`).all(U).map(r => [r.id, r]));
+    rows = want.map(id => byId.get(id)).filter(Boolean);
+  }
   else if (sp.get('person')) {
     rows = st(`SELECT DISTINCT ${listCols.split(',').map(c => 'm.' + c).join(',')} FROM faces f JOIN media m ON m.id=f.media
       WHERE f.person=? AND m.owner=? AND m.trashed IS NULL ORDER BY m.taken DESC`).all(+sp.get('person'), U);
@@ -753,7 +775,7 @@ route('GET', '/api/media/:id', (req, res, p) => {
   send(res, 200, {
     id: r.id, name: r.name, path: showPath(req.user, r.trash_from || r.path), kind: r.kind, size: r.size, taken: r.taken, width: r.width, height: r.height,
     duration: r.duration, camera: r.camera, lat: r.lat, lon: r.lon, fav: !!r.fav, trashed: r.trashed, device: r.device, added: r.added,
-    state: r.state, albums, people, browser: BROWSER_IMG.has(path.extname(r.name).toLowerCase()),
+    state: r.state, albums, people, place: r.place ? geo.labelOf(r.place) : null, placeKey: r.place || null, area: r.place_area || null, browser: BROWSER_IMG.has(path.extname(r.name).toLowerCase()),
   });
 });
 route('GET', '/api/thumb/:id', async (req, res, p) => {
@@ -798,9 +820,9 @@ route('GET', '/api/search', (req, res, p, url) => {
   const raw = (url.searchParams.get('q') || '').trim();
   if (!raw) return send(res, 200, { items: [] });
   const words = raw.split(/\s+/).slice(0, 5);
-  const where = words.map(() => `(path LIKE ? ESCAPE '\\' OR IFNULL(camera,'') LIKE ? ESCAPE '\\' OR IFNULL(device,'') LIKE ? ESCAPE '\\')`).join(' AND ');
+  const where = words.map(() => `(path LIKE ? ESCAPE '\\' OR IFNULL(camera,'') LIKE ? ESCAPE '\\' OR IFNULL(device,'') LIKE ? ESCAPE '\\' OR IFNULL(place,'') LIKE ? ESCAPE '\\' OR IFNULL(place_area,'') LIKE ? ESCAPE '\\')`).join(' AND ');
   const args = [];
-  for (const w of words) { const x = '%' + w.replace(/[\\%_]/g, '\\$&') + '%'; args.push(x, x, x); }
+  for (const w of words) { const x = '%' + w.replace(/[\\%_]/g, '\\$&') + '%'; args.push(x, x, x, x, x); }
   const rows = db.prepare(`SELECT ${listCols} FROM media WHERE owner=? AND trashed IS NULL AND ${where} ORDER BY taken DESC LIMIT 5000`).all(req.user.id, ...args);
   send(res, 200, { items: compact(rows) });
 });
@@ -938,6 +960,23 @@ route('GET', '/api/people', (req, res, p, url) => {
   const people = faces.list(U, url.searchParams.get('all') === '1');
   send(res, 200, Object.assign({ status: faces.F.status, error: faces.F.error, people }, faces.counts(U)));
 });
+route('GET', '/api/places', (req, res) => {
+  const rows = st(`SELECT place, COUNT(*) n, MAX(id) cover, AVG(lat) lat, AVG(lon) lon, MAX(taken) last FROM media
+    WHERE owner=? AND trashed IS NULL AND place IS NOT NULL AND place<>'' GROUP BY place ORDER BY n DESC`).all(req.user.id);
+  const total = st(`SELECT COUNT(*) n FROM media WHERE owner=? AND trashed IS NULL AND lat IS NOT NULL`).get(req.user.id).n;
+  send(res, 200, { ready: geo.ready(), total, places: rows.map(r => {
+    const [cc, state, city] = r.place.split('|');
+    return { key: r.place, label: geo.labelOf(r.place), city, state, cc, n: r.n, cover: r.cover, lat: r.lat, lon: r.lon, last: r.last };
+  }) });
+});
+route('GET', '/api/memories', (req, res) => {
+  const U = req.user.id;
+  // trabalho, documentos e prints não entram nas lembranças
+  const cats = smart.assign(U, rev);
+  const exclude = new Set([...(cats.get('trabalho') || []), ...(cats.get('documentos') || []), ...(cats.get('prints') || [])]);
+  const nowWall = Date.now() - new Date().getTimezoneOffset() * 60000;
+  send(res, 200, { memories: memories.build({ st, owner: U, exclude, nowWall: toWall(Date.now()) || nowWall }) });
+});
 route('POST', '/api/people/rescan', (req, res) => send(res, 200, { ok: true, n: faces.rescan(req.user.id) }));
 route('POST', '/api/smart/rescan', (req, res) => send(res, 200, { ok: true, n: smart.rescan() }));
 route('GET', '/api/face/:id', (req, res, p) => {
@@ -1063,6 +1102,13 @@ const server = http.createServer(async (req, res) => {
       return send(res, 404, { error: 'rota não existe' });
     }
     if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, { error: 'método não permitido' });
+    if (url.pathname.startsWith('/vendor/leaflet/')) {
+      // mapa (Leaflet) servido daqui mesmo
+      const dir = path.dirname(require.resolve('leaflet/dist/leaflet.js'));
+      const f = path.join(dir, path.normalize(url.pathname.slice('/vendor/leaflet/'.length)).replace(/^(\.\.[\/\\])+/, ''));
+      if (!f.startsWith(dir)) return send(res, 403, { error: 'proibido' });
+      return sendFile(req, res, f, MIME[path.extname(f)] || 'application/octet-stream', { 'Cache-Control': 'public, max-age=86400' });
+    }
     return await staticFile(req, res, url.pathname);
   } catch (e) {
     if (!e.status) console.log('erro em', req.method, url.pathname, '-', e.message);
@@ -1080,8 +1126,8 @@ server.listen(PORT, () => {
   scan();
   autoEmptyTrash();
   setInterval(scan, SCAN_MIN * 60000);
-  setInterval(() => { smart.work(); faces.work(); }, 5 * 60000);
-  setTimeout(() => { smart.work(); faces.work(); }, 15000);
+  setInterval(() => { fillPlaces(); smart.work(); faces.work(); }, 5 * 60000);
+  setTimeout(() => { fillPlaces(); smart.work(); faces.work(); }, 15000);
   setInterval(autoEmptyTrash, 6 * 3600000);
 });
 for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { server.close(); try { db.close(); } catch { } process.exit(0); });

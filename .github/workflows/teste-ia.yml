@@ -3,7 +3,7 @@ name: Teste da separação por IA
 on:
   push:
     branches: [main]
-    paths: ['server/smart.js', 'server/faces.js', 'server/test/**', '.github/workflows/teste-ia.yml']
+    paths: ['server/smart.js', 'server/faces.js', 'server/geo.js', 'server/tools/**', 'server/test/**', '.github/workflows/teste-ia.yml']
   workflow_dispatch:
 
 permissions:
@@ -31,6 +31,8 @@ jobs:
         run: |
           set -o pipefail
           node --disable-warning=ExperimentalWarning test/smart-test.js 2>&1 | tee /tmp/resultado.txt
+          echo "===== LUGARES =====" | tee -a /tmp/resultado.txt
+          node test/geo-test.js 2>&1 | tee -a /tmp/resultado.txt
           echo "===== ROSTOS =====" | tee -a /tmp/resultado.txt
           node --disable-warning=ExperimentalWarning test/faces-test.js 2>&1 | tee -a /tmp/resultado.txt
       - name: Guardar o resultado na branch "teste-ia"
