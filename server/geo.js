@@ -52,8 +52,10 @@ function placeOf(lat, lon) {
   if (city < 0) city = near;
   if (city < 0) return null;
   const p = d.pts[city], n = d.names;
-  const name = n[p[2]], state = n[p[5]], cc = n[p[6]];
-  const area = near >= 0 && near !== city && nd <= 3 ? n[d.pts[near][2]] : '';
+  let name = n[p[2]], state = n[p[5]], cc = n[p[6]];
+  let area = near >= 0 && near !== city && nd <= 3 ? n[d.pts[near][2]] : '';
+  // o Distrito Federal inteiro é Brasília: Plano Piloto, Taguatinga etc. viram o bairro
+  if (cc === 'BR' && state === 'DF' && name !== 'Brasília') { area = name; name = 'Brasília'; }
   const country = countryName(cc);
   const label = cc === 'BR' ? `${name}${state ? ', ' + state : ''}` : `${name}, ${country}`;
   return { key: `${cc}|${state}|${name}`, city: name, area: area !== name ? area : '', state, cc, country, label };

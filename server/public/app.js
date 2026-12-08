@@ -2,7 +2,7 @@
 /* Lumen — galeria de fotos do Umbrel */
 (() => {
 const N = window.LumenNative || null;          // presente dentro do app Android
-const VERSION = '1.4';
+const VERSION = '1.4.0';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
