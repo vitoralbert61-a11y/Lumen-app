@@ -45,8 +45,10 @@ const BUILTIN = [
 const BUILTIN_KEYS = new Set(BUILTIN.map(b => b[0]));
 // limiares (ajustados no teste com fotos reais)
 const ZS_MIN = +process.env.SMART_ZS_MIN || 0.30;     // chance mínima da categoria pronta
-const SIM_MIN = +process.env.SMART_SIM_MIN || 0.80;   // parecida com um exemplo marcado
-const SIM_MARGIN = 0.02;                              // mais parecida com os "sim" do que com os "não"
+// aprender com exemplos (medido no teste): compara com a média dos exemplos, depois de tirar
+// o que é comum a todas as fotos da biblioteca
+const CEN_MIN = +process.env.SMART_CEN_MIN || 0.25;   // parecida com a média dos exemplos "sim"
+const MAX_MIN = +process.env.SMART_MAX_MIN || 0.45;   // quase igual a um exemplo
 
 function init(ctx) {
   const { db, st, DATA, thumbPath, bump, log } = ctx;
@@ -162,29 +164,38 @@ CREATE TABLE IF NOT EXISTS smart_ex(owner INTEGER NOT NULL, cat TEXT NOT NULL, m
     const list = st(`SELECT e.media, e.vec, e.grp, e.grp_p, m.taken FROM emb e JOIN media m ON m.id=e.media
       WHERE m.owner=? AND m.trashed IS NULL AND e.grp IS NOT NULL ORDER BY m.taken DESC`).all(owner);
     const vec = new Map(list.map(r => [r.media, fromBlob(r.vec)]));
+    // tira o "jeito comum" de todas as fotos para comparar só o que diferencia uma da outra
+    const mean = new Float32Array(DIM);
+    for (const v of vec.values()) for (let i = 0; i < DIM; i++) mean[i] += v[i] / vec.size;
+    const cen = new Map();
+    for (const [id, v] of vec) cen.set(id, norm(v.map((x, i) => x - mean[i])));
     const ex = st('SELECT cat, media, pos FROM smart_ex WHERE owner=?').all(owner);
     const map = new Map(cats(owner).map(k => [k.key, []]));
-    // exemplos de cada categoria
     const P = new Map(), Nn = new Map(), forced = new Map();
     for (const e of ex) {
       if (!map.has(e.cat)) continue;
-      const v = vec.get(e.media);
       forced.set(e.cat + ':' + e.media, !!e.pos);
-      if (!v) continue;
-      (e.pos ? P : Nn).has(e.cat) || (e.pos ? P : Nn).set(e.cat, []);
-      (e.pos ? P : Nn).get(e.cat).push(v);
+      const c = cen.get(e.media);
+      if (!c) continue;
+      const M = e.pos ? P : Nn;
+      if (!M.has(e.cat)) M.set(e.cat, []);
+      M.get(e.cat).push(c);
     }
-    const best = (arr, v) => { let b = -1; if (arr) for (const a of arr) { const d = dot(a, v); if (d > b) b = d; } return b; };
+    const centroid = arr => { if (!arr || !arr.length) return null; const s = new Float32Array(DIM); for (const a of arr) for (let i = 0; i < DIM; i++) s[i] += a[i]; return norm(s); };
+    const PC = new Map([...P].map(([k, a]) => [k, centroid(a)])), NC = new Map([...Nn].map(([k, a]) => [k, centroid(a)]));
+    const maxSim = (arr, v) => { let b = -1; if (arr) for (const a of arr) { const d = dot(a, v); if (d > b) b = d; } return b; };
     for (const r of list) {
-      const v = vec.get(r.media);
+      const c = cen.get(r.media);
       for (const key of map.keys()) {
         const f = forced.get(key + ':' + r.media);
         let inCat;
         if (f !== undefined) inCat = f;
         else {
-          const sp = best(P.get(key), v), sn = best(Nn.get(key), v);
-          const learned = sp >= SIM_MIN && sp > sn + SIM_MARGIN;
-          const zs = BUILTIN_KEYS.has(key) && r.grp === key && r.grp_p >= ZS_MIN && !(sn >= SIM_MIN && sn > sp);
+          const pc = PC.get(key), nc = NC.get(key);
+          const sp = pc ? dot(pc, c) : -1, sn = nc ? dot(nc, c) : -1;
+          const learned = !!pc && (sp >= CEN_MIN || maxSim(P.get(key), c) >= MAX_MIN) && sp > sn;
+          const blocked = !!nc && sn >= CEN_MIN && sn > sp;
+          const zs = BUILTIN_KEYS.has(key) && r.grp === key && r.grp_p >= ZS_MIN && !blocked;
           inCat = learned || zs;
         }
         if (inCat) map.get(key).push(r.media);

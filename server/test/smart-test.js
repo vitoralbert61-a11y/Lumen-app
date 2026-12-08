@@ -114,7 +114,11 @@ async function baixar() {
   }
 
   // 3) o caminho completo: ensinar e ver a categoria
-  smart.teach(1, 'trabalho', pos, true);
+  // ensina uma categoria nova ("Bichos") com 2 fotos de animais e tira 1 documento de Trabalho
+  const animais = lista.map((x, i) => i + 1).filter(id => lista[id - 1].tema === 'animais');
+  db.exec(`INSERT INTO smart_cats(id,owner,name,created) VALUES(1,1,'Bichos',0)`);
+  smart.teach(1, 'c1', animais.slice(0, 2), true);
+  console.log('\nCATEGORIAS FINAIS (Bichos = categoria nova com 2 exemplos):');
   const map = smart.assign(1, rev);
   for (const c of smart.cats(1)) {
     const ids = map.get(c.key) || [];
