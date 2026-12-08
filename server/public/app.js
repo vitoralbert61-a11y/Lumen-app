@@ -2,7 +2,7 @@
 /* Lumen — galeria de fotos do Umbrel */
 (() => {
 const N = window.LumenNative || null;          // presente dentro do app Android
-const VERSION = '1.1';
+const VERSION = '1.2';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -525,7 +525,7 @@ function smartSection(sm) {
   if (!sm || sm.status === 'desligado') return '';
   const cats = sm.cats.filter(c => c.count || !c.builtin);
   return `<h3 class="sec">${ic('auto')}Separadas pelo Lumen</h3>${smartStatus(sm)}
-    ${cats.length ? `<div class="cards">${cats.map(c => `<div class="card" data-auto="${esc(c.key)}"><div class="cv">${c.cover ? `<img src="${thumb(c.cover)}" alt="" loading="lazy">` : ic('label')}</div><div class="nm">${esc(c.name)}</div><div class="ct">${plural(c.count, 'item', 'itens')}</div></div>`).join('')}</div>`
+    ${cats.length ? `<div class="cards row">${cats.map(c => `<div class="card" data-auto="${esc(c.key)}"><div class="cv">${c.cover ? `<img src="${thumb(c.cover)}" alt="" loading="lazy">` : ic('label')}</div><div class="nm">${esc(c.name)}</div><div class="ct">${plural(c.count, 'item', 'itens')}</div></div>`).join('')}</div>`
       : (sm.done ? '<p class="smart-st">Nada separado ainda.</p>' : '')}
     <p class="smart-st">Dica: selecione fotos e toque em ${ic('label', 'i inl')} para ensinar o Lumen (ex.: "isto é Trabalho"). Ele procura as parecidas sozinho. Nada é apagado.</p>`;
 }

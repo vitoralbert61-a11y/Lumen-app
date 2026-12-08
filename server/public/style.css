@@ -233,3 +233,7 @@ h3.sec svg { width: 20px; height: 20px; color: var(--acc); }
 .smart-st { color: var(--mut); font-size: 13.5px; margin: 4px 14px 8px; }
 .smart-st .meter { display: block; max-width: 320px; }
 svg.inl { width: 16px; height: 16px; display: inline-block; vertical-align: -3px; }
+.cards.row { display: flex; overflow-x: auto; gap: 12px; scrollbar-width: none; padding-bottom: 4px; }
+.cards.row::-webkit-scrollbar { display: none; }
+.cards.row .card { flex: 0 0 132px; }
+@media (min-width: 900px) { .cards.row .card { flex-basis: 180px; } }
