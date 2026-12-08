@@ -6,6 +6,9 @@ on:
     paths: ['server/smart.js', 'server/test/**', '.github/workflows/teste-ia.yml']
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   teste:
     runs-on: ubuntu-latest
@@ -25,4 +28,12 @@ jobs:
           key: modelo-clip-b32-q8
       - name: Testar com fotos reais
         working-directory: server
-        run: node --disable-warning=ExperimentalWarning test/smart-test.js
+        run: |
+          set -o pipefail
+          node --disable-warning=ExperimentalWarning test/smart-test.js 2>&1 | tee /tmp/resultado.txt
+      - name: Guardar o resultado na branch "teste-ia"
+        if: always()
+        run: |
+          mkdir /tmp/out && cp /tmp/resultado.txt /tmp/out/ 2>/dev/null || echo "sem resultado" > /tmp/out/resultado.txt
+          cd /tmp/out && git init -q -b teste-ia && git config user.name github-actions && git config user.email actions@github.com
+          git add . && git commit -q -m "teste ${GITHUB_SHA::7}" && git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" teste-ia
