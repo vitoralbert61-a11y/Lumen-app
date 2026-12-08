@@ -20,6 +20,7 @@ const BUILTIN = [
   ['tv', 'TV, filmes e jogos', 'Fotos da TV, filmes, séries e videogame', [
     'a photo of a TV screen showing a video game', 'a photo of a television in a living room', 'a photo of a movie playing on a TV',
     'a photo of a video game console and controller', 'a photo of a computer screen showing a video game', 'a photo of a game title screen on a television',
+    'a photo of a flat screen TV on a wall', 'a photo of a TV showing a movie scene', 'a photo of a gaming setup with a TV',
   ]],
   ['documentos', 'Documentos e papéis', 'Papéis, formulários, notas, recibos e anotações', [
     'a photo of a document', 'a photo of a paper form', 'a photo of a receipt', 'a photo of handwritten notes',

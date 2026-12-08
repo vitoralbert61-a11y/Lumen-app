@@ -2,7 +2,7 @@
 /* Lumen — galeria de fotos do Umbrel */
 (() => {
 const N = window.LumenNative || null;          // presente dentro do app Android
-const VERSION = '1.2';
+const VERSION = '1.3';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -41,6 +41,8 @@ const P = {
   file: 'M14 2H6c-1.1 0-1.99.9-1.99 2L4 20c0 1.1.89 2 1.99 2H18c1.1 0 2-.9 2-2V8l-6-6zM6 20V4h7v5h5v11H6z',
   cloud: 'M19.35 10.04C18.67 6.59 15.64 4 12 4 9.11 4 6.6 5.64 5.35 8.04 2.34 8.36 0 10.91 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM10 17l-3.5-3.5 1.41-1.41L10 14.17 15.18 9l1.41 1.41L10 17z',
   logout: 'M17 7l-1.41 1.41L18.17 11H8v2h10.17l-2.58 2.58L17 17l5-5zM4 5h8V3H4c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h8v-2H4V5z',
+  people: 'M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z',
+  merge: 'M17 20.41 18.41 19 15 15.59 13.59 17 17 20.41zM7.5 8H11v5.59L5.59 19 7 20.41l6-6V8h3.5L12 3.5 7.5 8z',
   label: 'M17.63 5.84C17.27 5.33 16.67 5 16 5L5 5.01C3.9 5.01 3 5.9 3 7v10c0 1.1.9 1.99 2 1.99L16 19c.67 0 1.27-.33 1.63-.84L22 12l-4.37-6.16zM16 17H5V7h11l3.55 5L16 17z',
   auto: 'M19 9l1.25-2.75L23 5l-2.75-1.25L19 1l-1.25 2.75L15 5l2.75 1.25L19 9zm-7.5.5L9 4 6.5 9.5 1 12l5.5 2.5L9 20l2.5-5.5L17 12l-5.5-2.5zM19 15l-1.25 2.75L15 19l2.75 1.25L19 23l1.25-2.75L23 19l-2.75-1.25L19 15z',
   star: 'M19 9l1.25-2.75L23 5l-2.75-1.25L19 1l-1.25 2.75L15 5l2.75 1.25L19 9zm-7.5.5L9 4 6.5 9.5 1 12l5.5 2.5L9 20l2.5-5.5L17 12l-5.5-2.5z',
@@ -414,6 +416,7 @@ function renderBar() {
     else {
       acts = btn('sel-fav', 'heart', 'Favoritar') + btn('sel-album', 'addalb', 'Adicionar a um álbum') + btn('sel-sep', 'label', 'Separar em… (o Lumen aprende)');
       if (v === 'auto') acts += btn('sel-notcat', 'close', 'Não é desta categoria');
+      if (v === 'pessoa') acts += btn('sel-notperson', 'close', 'Não é esta pessoa');
       if (N && N.share) acts += btn('sel-share', 'share', 'Compartilhar');
       acts += btn('sel-dl', 'download', 'Baixar');
       if (v === 'album') acts += btn('sel-unalbum', 'close', 'Tirar do álbum');
@@ -432,11 +435,11 @@ async function render() {
   if (S.view) S.scroll[prev] = scrollY;
   if (prev !== r.view + '/' + r.arg) clearSel();
   S.view = r.view; S.arg = r.arg;
-  $$('.nav button').forEach(b => b.classList.toggle('on', b.dataset.v === ({ album: 'albuns', auto: 'albuns', favoritos: 'albuns', lixeira: 'albuns', videos: 'albuns', pasta: 'pastas', busca: 'fotos' }[r.view] || r.view)));
+  $$('.nav button').forEach(b => b.classList.toggle('on', b.dataset.v === ({ album: 'albuns', auto: 'albuns', pessoas: 'albuns', pessoa: 'albuns', favoritos: 'albuns', lixeira: 'albuns', videos: 'albuns', pasta: 'pastas', busca: 'fotos' }[r.view] || r.view)));
   if (S.grid) { S.grid.destroy(); S.grid = null; }
   setupScrub(null);
   const main = $('#main');
-  const views = { fotos: vPhotos, albuns: vAlbums, album: vAlbum, auto: vAuto, pastas: vFolders, pasta: vFolder, favoritos: vFavs, videos: vVideos, lixeira: vTrash, busca: vSearch, ajustes: vSettings };
+  const views = { fotos: vPhotos, albuns: vAlbums, album: vAlbum, auto: vAuto, pessoas: vPeople, pessoa: vPerson, pastas: vFolders, pasta: vFolder, favoritos: vFavs, videos: vVideos, lixeira: vTrash, busca: vSearch, ajustes: vSettings };
   const fn = views[r.view] || vPhotos;
   main.onclick = null;
   main.replaceChildren();
@@ -497,9 +500,9 @@ async function vAlbums(main) {
   S.albums = j.albums;
   if (!S.loaded) await loadAll();
   const favs = S.all.filter(x => x.f), vids = S.all.filter(x => x.k === 1);
-  let sm = null;
-  try { sm = S.smartData = await api('smart'); } catch { }
-  main.innerHTML = smartSection(sm) + `<div class="chips">
+  let sm = null, pp = null;
+  try { [sm, pp] = await Promise.all([api('smart').catch(() => null), api('people').catch(() => null)]); S.smartData = sm; } catch { }
+  main.innerHTML = peopleSection(pp) + smartSection(sm) + `<div class="chips">
       <button class="chip" data-go="favoritos">${ic('heart')}Favoritos <span style="color:var(--mut)">${favs.length}</span></button>
       <button class="chip" data-go="videos">${ic('video')}Vídeos <span style="color:var(--mut)">${vids.length}</span></button>
       <button class="chip" data-go="lixeira">${ic('trash')}Lixeira</button>
@@ -510,8 +513,54 @@ async function vAlbums(main) {
   main.onclick = e => {
     const c = e.target.closest('[data-alb]'); if (c) return go('album', c.dataset.alb);
     const k = e.target.closest('[data-auto]'); if (k) return go('auto', k.dataset.auto);
+    const pe = e.target.closest('[data-person]'); if (pe) return go('pessoa', pe.dataset.person);
     const g = e.target.closest('[data-go]'); if (g) return go(g.dataset.go);
   };
+}
+const faceImg = p => p.cover ? `<img src="/api/face/${p.cover}" alt="" loading="lazy">` : ic('phone');
+function facesStatus(pp) {
+  if (!pp || pp.status === 'desligado') return '';
+  if (pp.status === 'erro') return `<p class="smart-st">Não consegui procurar os rostos agora (${esc(pp.error)}). Tento de novo sozinho.</p>`;
+  if (pp.status === 'baixando') return `<p class="smart-st">Baixando o modelo de rostos (só na primeira vez)…</p>`;
+  if (pp.total && pp.done < pp.total) return `<p class="smart-st">Procurando rostos: ${pp.done.toLocaleString('pt-BR')} de ${pp.total.toLocaleString('pt-BR')} fotos…</p>`;
+  return '';
+}
+function peopleSection(pp) {
+  if (!pp || pp.status === 'desligado') return '';
+  return `<h3 class="sec">${ic('people')}Pessoas${pp.people.length ? `<button class="chip sm" data-go="pessoas">Ver todas</button>` : ''}</h3>${facesStatus(pp)}
+    ${pp.people.length ? `<div class="faces">${pp.people.slice(0, 30).map(p => `<button class="face" data-person="${p.id}"><span class="av">${faceImg(p)}</span><span class="fn">${esc(p.name || 'Quem é?')}</span><small>${p.n}</small></button>`).join('')}</div>`
+      : (pp.done ? '<p class="smart-st">Nenhuma pessoa encontrada ainda.</p>' : '')}`;
+}
+async function vPeople(main) {
+  setBar(topBar('Pessoas', { back: true }));
+  const pp = await api('people?all=1');
+  main.innerHTML = `<div class="head"><p>Toque numa pessoa para dar o nome. Se a mesma pessoa aparecer duas vezes, abra uma delas e toque em <b>Juntar</b>.</p></div>${facesStatus(pp)}` +
+    (pp.people.length ? `<div class="faces grid">${pp.people.map(p => `<button class="face${p.hidden ? ' hid' : ''}" data-person="${p.id}"><span class="av">${faceImg(p)}</span><span class="fn">${esc(p.name || 'Quem é?')}</span><small>${plural(p.n, 'foto', 'fotos')}${p.hidden ? ' · oculta' : ''}</small></button>`).join('')}</div>` : emptyBox('people', 'Nenhuma pessoa ainda', 'Os rostos aparecem aqui conforme o Lumen analisa as fotos.'));
+  main.onclick = e => { const pe = e.target.closest('[data-person]'); if (pe) go('pessoa', pe.dataset.person); };
+}
+async function vPerson(main, id) {
+  const pp = await api('people?all=1');
+  const p = pp.people.find(x => String(x.id) === String(id));
+  S.person = p;
+  if (!p) { setBar(topBar('Pessoa', { back: true })); main.innerHTML = emptyBox('people', 'Pessoa não encontrada', ''); return; }
+  setBar(topBar(p.name || 'Sem nome', { back: true, actions: btn('person-name', 'edit', 'Dar nome') + btn('person-merge', 'merge', 'Juntar com outra pessoa') + btn('person-hide', p.hidden ? 'restore' : 'close', p.hidden ? 'Mostrar de novo' : 'Esconder esta pessoa') }));
+  const r = await api('media?person=' + p.id);
+  const items = r.items.map(toItem);
+  main.innerHTML = `<div class="person-head"><span class="av big">${faceImg(p)}</span><div><h2>${esc(p.name || 'Sem nome')}</h2><p>${plural(items.length, 'foto', 'fotos')}</p>${p.name ? '' : '<button class="chip acc" data-act="person-name">Quem é?</button>'}</div></div>
+    <p class="smart-st">Alguma foto não é desta pessoa? Selecione e toque em ✕ <b>Não é esta pessoa</b>.</p>`;
+  gridView(main, items, { group: 'day', months: false, ctx: { person: p.id } });
+}
+async function pickPerson(title, excludeId) {
+  const pp = await api('people?all=1');
+  const list = pp.people.filter(x => x.id !== excludeId);
+  return new Promise(res => {
+    let done = false;
+    sheet(`<h3>${esc(title)}</h3>${list.length ? list.map(x => `<button class="opt" data-id="${x.id}"><span class="cv round">${faceImg(x)}</span><span>${esc(x.name || 'Sem nome')}<br><small style="color:var(--mut)">${plural(x.n, 'foto', 'fotos')}</small></span></button>`).join('') : '<p>Não há outras pessoas.</p>'}`, (el, close) => {
+      el.onclick = e => { const o = e.target.closest('[data-id]'); if (o) { done = true; close(); res(+o.dataset.id); } };
+      const obs = new MutationObserver(() => { if (!el.isConnected) { obs.disconnect(); if (!done) res(null); } });
+      obs.observe(document.body, { childList: true });
+    });
+  });
 }
 function smartStatus(sm) {
   if (!sm) return '';
@@ -853,6 +902,33 @@ document.addEventListener('click', async e => {
       case 'sel-share': share([...S.sel]); break;
       case 'sel-trash': await doTrash([...S.sel]); break;
       case 'sel-sep': await pickSmart([...S.sel]); break;
+      case 'sel-notperson': {
+        const ids = [...S.sel];
+        await api(`people/${S.arg}/remove`, { body: { ids } });
+        toast(`Ok! ${plural(ids.length, 'foto tirada', 'fotos tiradas')} desta pessoa.`);
+        clearSel(); render(); break;
+      }
+      case 'person-name': {
+        const p = S.person || {};
+        const name = await promptSheet('Quem é?', p.name || '', 'Salvar');
+        if (name == null) break;
+        const r = await api('people/' + S.arg, { method: 'PATCH', body: { name } });
+        if (r.merged) { toast(`Juntado com "${name}", que já existia`); go('pessoa', r.id); } else render();
+        break;
+      }
+      case 'person-merge': {
+        const other = await pickPerson('É a mesma pessoa que…', +S.arg);
+        if (!other) break;
+        await api('people/merge', { body: { ids: [other, +S.arg] } });
+        toast('Pessoas juntadas');
+        go('pessoa', other); break;
+      }
+      case 'person-hide': {
+        const p = S.person || {};
+        await api('people/' + S.arg, { method: 'PATCH', body: { hidden: !p.hidden } });
+        toast(p.hidden ? 'Pessoa aparece de novo' : 'Pessoa escondida (aparece em Ver todas)');
+        if (p.hidden) render(); else go('albuns'); break;
+      }
       case 'sel-notcat': {
         const ids = [...S.sel];
         await api('smart/teach', { body: { key: S.arg, ids, pos: false } });
@@ -1056,6 +1132,7 @@ class Viewer {
       ${d.camera ? `<div class="row">${ic('camera')}<div>${esc(d.camera)}</div></div>` : ''}
       <div class="row">${ic('folder')}<div>Fotos${folder ? ' / ' + esc(folder.split('/').join(' / ')) : ''}<small>${d.device ? 'Backup de ' + esc(d.device) + ' · ' : ''}adicionado ${shortDate(d.added - new Date().getTimezoneOffset() * 60000)}</small></div></div>
       ${d.lat != null ? `<div class="row">${ic('pin')}<div><a href="https://www.openstreetmap.org/?mlat=${d.lat}&mlon=${d.lon}#map=16/${d.lat}/${d.lon}" target="_blank" rel="noopener">Ver no mapa</a><small>${d.lat.toFixed(5)}, ${d.lon.toFixed(5)}</small></div></div>` : ''}
+      ${d.people && d.people.length ? `<h4>Pessoas</h4><div class="faces">${d.people.map(p => `<a class="face" href="#/pessoa/${p.id}" data-v="goalbum"><span class="av"><img src="/api/face/${p.face}" alt=""></span><span class="fn">${esc(p.name || 'Quem é?')}</span></a>`).join('')}</div>` : ''}
       ${d.albums.length ? `<h4>Álbuns</h4>${d.albums.map(a => `<div class="row">${ic('albums')}<div><a href="#/album/${a.id}" data-v="goalbum">${esc(a.name)}</a></div></div>`).join('')}` : ''}`;
   }
   async onClick(e) {

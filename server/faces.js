@@ -11,7 +11,7 @@ const FILES = { det: 'detection/model.onnx', rec: 'recognition/model.onnx' };
 const DET_SIZE = 640;
 const DET_MIN = 0.6;          // confiança mínima de que é um rosto
 const MIN_PX = 36;            // rosto menor que isso (na foto de trabalho) é pequeno demais para reconhecer
-const SAME = +process.env.FACES_SAME || 0.45; // parecido o bastante para ser a mesma pessoa (medido no teste)
+const SAME = +process.env.FACES_SAME || 0.42; // mesma pessoa (no teste: mesma pessoa ~0,9; pessoas diferentes no máximo 0,31)
 const WORK_MAX = 1600;        // tamanho da imagem usada para recortar o rosto
 // posição dos olhos, nariz e boca num rosto "padrão" 112x112 (ArcFace)
 const DST = [[38.2946, 51.6963], [73.5318, 51.5014], [56.0252, 71.7366], [41.5493, 92.3655], [70.7299, 92.2041]];

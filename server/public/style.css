@@ -237,3 +237,24 @@ svg.inl { width: 16px; height: 16px; display: inline-block; vertical-align: -3px
 .cards.row::-webkit-scrollbar { display: none; }
 .cards.row .card { flex: 0 0 132px; }
 @media (min-width: 900px) { .cards.row .card { flex-basis: 180px; } }
+
+/* pessoas */
+.faces { display: flex; gap: 14px; overflow-x: auto; padding: 6px 14px 8px; scrollbar-width: none; }
+.faces::-webkit-scrollbar { display: none; }
+.faces.grid { flex-wrap: wrap; overflow: visible; }
+.face { flex: 0 0 76px; display: flex; flex-direction: column; align-items: center; gap: 4px; color: var(--fg); text-decoration: none; text-align: center; }
+.face .av { width: 72px; height: 72px; border-radius: 50%; overflow: hidden; background: var(--bg3); display: grid; place-items: center; color: var(--mut); border: 2px solid transparent; transition: border-color .2s; }
+.face:hover .av { border-color: var(--acc); }
+.face .av img { width: 100%; height: 100%; object-fit: cover; }
+.face .fn { font-size: 13px; max-width: 76px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.face small { color: var(--mut); font-size: 11.5px; margin-top: -4px; }
+.face.hid { opacity: .5; }
+.info .faces { padding: 4px 0; }
+.chip.sm { height: 28px; padding: 0 10px; font-size: 12.5px; margin-left: auto; }
+h3.sec { padding-right: 0; }
+.person-head { display: flex; align-items: center; gap: 16px; padding: 10px 14px; }
+.person-head h2 { margin: 0; font-size: 22px; }
+.person-head p { margin: 2px 0 8px; color: var(--mut); }
+.av.big { width: 88px; height: 88px; border-radius: 50%; overflow: hidden; background: var(--bg3); display: grid; place-items: center; flex: none; }
+.av.big img { width: 100%; height: 100%; object-fit: cover; }
+.sheet .opt .cv.round { border-radius: 50%; }
