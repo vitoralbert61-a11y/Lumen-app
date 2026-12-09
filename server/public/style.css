@@ -315,3 +315,4 @@ h3.sec { padding-right: 0; }
 .dup-fav svg { width: 18px; height: 18px; fill: #ff6b8a; }
 .dup-acts { display: flex; gap: 8px; justify-content: flex-end; margin-top: 10px; flex-wrap: wrap; }
 .dup-acts .chip svg { fill: currentColor; }
+.days { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }

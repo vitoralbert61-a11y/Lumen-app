@@ -40,6 +40,15 @@ final class Store extends SQLiteOpenHelper {
         getWritableDatabase().insertWithOnConflict("done", null, v, SQLiteDatabase.CONFLICT_REPLACE);
     }
 
+    /** id -> {data de modificação, hash} de tudo que já foi para o servidor */
+    java.util.Map<Long, String[]> all() {
+        java.util.Map<Long, String[]> m = new java.util.HashMap<>();
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT id, mod, hash FROM done", null)) {
+            while (c.moveToNext()) m.put(c.getLong(0), new String[]{String.valueOf(c.getLong(1)), c.getString(2)});
+        }
+        return m;
+    }
+
     int count() {
         try (Cursor c = getReadableDatabase().rawQuery("SELECT COUNT(*) FROM done", null)) {
             return c.moveToFirst() ? c.getInt(0) : 0;

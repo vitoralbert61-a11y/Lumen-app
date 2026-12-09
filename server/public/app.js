@@ -2,7 +2,7 @@
 /* Lumen — galeria de fotos do Umbrel */
 (() => {
 const N = window.LumenNative || null;          // presente dentro do app Android
-const VERSION = '1.5.0';
+const VERSION = '1.5.1';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -877,6 +877,11 @@ async function vSettings(main) {
         const on = new Set(st.folders.filter(f => f.on).map(f => f.id));
         on.has(id) ? on.delete(id) : on.add(id);
         N.setBackup(JSON.stringify({ folders: [...on] }));
+      } else if (k === 'freeDays') {
+        N.setBackup(JSON.stringify({ freeDays: +sw.dataset.v }));
+        freePanel.asked = 0;
+      } else if (k === 'freeAuto' && !st.freeAuto) {
+        if (await confirmSheet('Apagar do celular o que já está no Lumen?', 'Quando você abrir o app, o Lumen confere com o servidor e pergunta se pode apagar do celular as fotos e vídeos que já estão guardados. Eles continuam no Lumen.', 'Ligar', false)) N.setBackup(JSON.stringify({ freeAuto: true }));
       } else if (k === 'enabled' && !st.enabled && st.permission !== 'granted') {
         N.requestPermission();
       } else N.setBackup(JSON.stringify({ [k]: !st[k] }));
@@ -970,8 +975,41 @@ function backupPanel() {
     <h3 style="margin-top:14px">Pastas do celular</h3>
     ${(st.folders || []).length ? st.folders.map(f => `<div class="prow">${ic('folder')}<div class="tx">${esc(f.name)}<small>${plural(f.count, 'item', 'itens')}</small></div>${`<button class="sw${f.on ? ' on' : ''}" data-bk="folder" data-id="${esc(f.id)}"></button>`}</div>`).join('') : `<div class="prow"><div class="tx"><small>${st.permission === 'granted' ? 'Nenhuma pasta com fotos encontrada' : 'Dê a permissão para ver as pastas'}</small></div></div>`}
     <div class="prow"><div class="tx">${s.uploaded ? plural(s.uploaded, 'item deste celular já está', 'itens deste celular já estão') + ' no Lumen' : ''}</div><button class="chip acc" data-act="backup-now">${ic('upload')}Fazer backup agora</button></div>
+  </div>${freePanel(st)}`;
+}
+/** Liberar espaço: apagar do celular o que já está guardado no Lumen (só no app Android novo) */
+function freePanel(st) {
+  if (!N || !N.freeScan || !('freeAuto' in st)) return '';
+  if (!st.freeSupported) return `<div class="panel"><h3>Liberar espaço no celular</h3><div class="prow"><div class="tx"><small>Precisa do Android 11 ou mais novo.</small></div></div></div>`;
+  const f = st.free || {};
+  // confere de tempos em tempos quanto dá para liberar
+  if (!f.busy && (!f.at || Date.now() - f.at > 120000) && (!freePanel.asked || Date.now() - freePanel.asked > 120000)) { freePanel.asked = Date.now(); N.freeScan(); }
+  const sw = (k, on) => `<button class="sw${on ? ' on' : ''}" data-bk="${k}" aria-label="ligar/desligar"></button>`;
+  const days = st.freeDays;
+  let line;
+  if (f.busy) line = 'Conferindo com o servidor…';
+  else if (f.error) line = esc(f.error);
+  else if (f.count) line = `<b style="color:var(--fg)">${plural(f.count, 'item', 'itens')} (${bytes(f.bytes)})</b> já ${f.count === 1 ? 'está guardado' : 'estão guardados'} no Lumen e ${f.count === 1 ? 'pode' : 'podem'} sair do celular`;
+  else if (f.at) line = 'Nada para liberar agora' + (days ? ` (as dos últimos ${days} dias ficam no celular)` : '');
+  else line = '';
+  const freed = f.freedAt ? `<small>Última vez: ${plural(f.freedCount, 'item apagado', 'itens apagados')} (${bytes(f.freedBytes)}) ${ago(f.freedAt)}</small>` : '';
+  return `<div class="panel"><h3>Liberar espaço no celular</h3>
+    <div class="prow">${ic('phone')}<div class="tx">Apagar do celular o que já está no Lumen<small>${st.freeManage ? 'Ao abrir o app, apaga sozinho as fotos e vídeos que o servidor confirmou que guardou' : 'Ao abrir o app, pergunta se pode apagar as fotos e vídeos que o servidor confirmou que guardou'}</small></div>${sw('freeAuto', st.freeAuto)}</div>
+    <div class="prow"><div class="tx">Manter no celular as mais recentes<small>As tiradas nos últimos dias ficam no celular para ver sem internet</small>
+      <div class="days">${[0, 7, 30, 90].map(d => `<button class="chip${d === days ? ' acc' : ''}" data-bk="freeDays" data-v="${d}">${d ? d + ' dias' : 'Nenhuma'}</button>`).join('')}</div></div></div>
+    <div class="prow"><div class="tx">${line ? `<span style="font-size:13.5px;color:var(--mut)">${line}</span>` : ''}${freed}</div><button class="chip danger" data-act="free-now"${f.busy ? ' disabled' : ''}>${ic('trash')}Liberar espaço agora</button></div>
+    ${st.freeManageAsk && !st.freeManage ? `<div class="prow"><div class="tx">Apagar sem perguntar toda vez<small>O Android pede confirmação a cada vez. Se quiser, permita "Gerenciar mídia" para o Lumen.</small></div><button class="chip" data-act="free-manage">Permitir</button></div>` : ''}
+    <div class="prow"><div class="tx"><small>Só sai do celular o que o servidor confirma, na hora, que está guardado (fora da lixeira e com o arquivo inteiro). As fotos continuam no Lumen.</small></div></div>
   </div>`;
 }
+window.__lumenFreeAsk = async (n, b) => {
+  if (await confirmSheet(`Liberar ${bytes(b)} no celular?`, `${plural(n, 'foto ou vídeo', 'fotos e vídeos')} deste celular já ${n === 1 ? 'está guardado' : 'estão guardados'} no Lumen. Quer apagar do celular? Continua${n === 1 ? '' : 'm'} no Lumen.`, 'Apagar do celular', true)) N.freeNow();
+};
+window.__lumenFreed = (n, b, err) => {
+  if (n) toast(`Pronto: ${bytes(b)} liberados no celular (${plural(n, 'item', 'itens')})`);
+  else if (err === 'nada') toast('Nada para liberar: o que está no celular ainda não está no Lumen ou é recente');
+  else if (err) toast(err);
+};
 function connPanel() {
   let c = {};
   try { c = JSON.parse(N.getConfig()); } catch { }
@@ -1008,6 +1046,8 @@ document.addEventListener('click', async e => {
         break;
       case 'logout': await api('logout', { body: {} }); if (N && N.setToken) N.setToken(''); location.reload(); break;
       case 'perm': N && N.requestPermission(); break;
+      case 'free-now': if (N && N.freeNow) { N.freeNow(); toast('Conferindo com o servidor…'); } break;
+      case 'free-manage': if (N && N.openManageMedia) N.openManageMedia(); break;
       case 'backup-now': N && N.backupNow(); toast('Backup iniciado'); break;
       case 'save-conn': N && N.setConfig(JSON.stringify({ home: $('#cf-home').value, remote: $('#cf-remote').value })); toast('Endereços salvos'); break;
       case 'sel-clear': clearSel(); break;

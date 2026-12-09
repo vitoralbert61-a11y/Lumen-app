@@ -2,6 +2,7 @@ package br.vitor.lumen;
 
 import android.annotation.SuppressLint;
 import android.app.DownloadManager;
+import android.app.PendingIntent;
 import android.content.ClipData;
 import android.content.Intent;
 import android.net.ConnectivityManager;
@@ -11,6 +12,7 @@ import android.os.Bundle;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.MediaStore;
 import android.provider.Settings;
 import android.view.View;
 import android.view.ViewGroup;
@@ -29,6 +31,7 @@ import android.widget.Toast;
 import androidx.activity.ComponentActivity;
 import androidx.activity.OnBackPressedCallback;
 import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.IntentSenderRequest;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.core.content.FileProvider;
@@ -62,6 +65,9 @@ public class MainActivity extends ComponentActivity {
     private boolean pendingEnable, backupKicked;
     private ActivityResultLauncher<String[]> permLauncher;
     private ActivityResultLauncher<Intent> chooser;
+    private ActivityResultLauncher<IntentSenderRequest> deleter;
+    private int delCount;
+    private long delBytes;
     private ValueCallback<Uri[]> fileCb;
     private View customView;
     private WebChromeClient.CustomViewCallback customCb;
@@ -87,6 +93,15 @@ public class MainActivity extends ComponentActivity {
             }
             if (fileCb != null) fileCb.onReceiveValue(out);
             fileCb = null;
+        });
+
+        deleter = registerForActivityResult(new ActivityResultContracts.StartIntentSenderForResult(), res -> {
+            if (res.getResultCode() == RESULT_OK) {
+                Space.freed(this, delCount, delBytes);
+                js("window.__lumenFreed && window.__lumenFreed(" + delCount + "," + delBytes + ")");
+            } else js("window.__lumenFreed && window.__lumenFreed(0,0)");
+            delCount = 0;
+            delBytes = 0;
         });
 
         web = new WebView(this);
@@ -218,6 +233,42 @@ public class MainActivity extends ComponentActivity {
         if (pausedAt > 0 && System.currentTimeMillis() - pausedAt > 60000) {
             reconnect();
             if (Backup.sp(this).getBoolean("enabled", false)) Backup.runNow(this);
+        }
+        // liberar espaço automático: confere ao abrir o app (no máximo a cada 6 horas)
+        android.content.SharedPreferences p = Backup.sp(this);
+        if (p.getBoolean("freeAuto", false) && Space.supported() && System.currentTimeMillis() - p.getLong("freeAutoAt", 0) > 6 * 3600000L) {
+            main.postDelayed(() -> { if (!isFinishing()) freeSpace(true); }, 5000);
+        }
+    }
+
+    // ---------------- liberar espaço ----------------
+    /** Procura o que já está no servidor e pede ao Android para apagar do celular.
+     *  auto: veio da abertura do app; aí a tela pergunta antes (a não ser que o usuário tenha dado "Gerenciar mídia"). */
+    private void freeSpace(boolean auto) {
+        io.execute(() -> {
+            Space.Found f = Space.scan(this);
+            if (f == null) return; // já está procurando
+            main.post(() -> {
+                if (auto) Backup.sp(this).edit().putLong("freeAutoAt", System.currentTimeMillis()).apply();
+                if (f.error != null) { if (!auto) js("window.__lumenFreed && window.__lumenFreed(0,0," + JSONObject.quote(f.error) + ")"); return; }
+                if (f.uris.isEmpty()) { if (!auto) js("window.__lumenFreed && window.__lumenFreed(0,0,'nada')"); return; }
+                if (auto && !Space.canManage(this)) js("window.__lumenFreeAsk && window.__lumenFreeAsk(" + f.uris.size() + "," + f.bytes + ")");
+                else deleteFound(f);
+            });
+        });
+    }
+
+    private void deleteFound(Space.Found f) {
+        if (android.os.Build.VERSION.SDK_INT < 30) return;
+        try {
+            // o Android aceita listas grandes, mas por segurança manda no máximo 2000 por vez
+            java.util.List<Uri> list = f.uris.size() > 2000 ? new ArrayList<>(f.uris.subList(0, 2000)) : f.uris;
+            delCount = list.size();
+            delBytes = list.size() == f.uris.size() ? f.bytes : f.bytes * list.size() / Math.max(1, f.uris.size());
+            PendingIntent pi = MediaStore.createDeleteRequest(getContentResolver(), list);
+            deleter.launch(new IntentSenderRequest.Builder(pi.getIntentSender()).build());
+        } catch (Exception e) {
+            js("window.__lumenFreed && window.__lumenFreed(0,0," + JSONObject.quote("Não consegui apagar: " + e.getMessage()) + ")");
         }
     }
 
@@ -446,6 +497,25 @@ public class MainActivity extends ComponentActivity {
         @JavascriptInterface
         public String version() {
             try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Exception e) { return ""; }
+        }
+
+        /** confere quanto dá para liberar (o resultado aparece em getBackupState) */
+        @JavascriptInterface
+        public void freeScan() { io.execute(() -> Space.scan(MainActivity.this)); }
+
+        /** confere de novo e apaga do celular o que já está guardado (o Android pede confirmação) */
+        @JavascriptInterface
+        public void freeNow() { main.post(() -> freeSpace(false)); }
+
+        /** Android 12+: tela do sistema para deixar o Lumen apagar sem perguntar toda vez */
+        @JavascriptInterface
+        public void openManageMedia() {
+            if (android.os.Build.VERSION.SDK_INT < 31) return;
+            main.post(() -> {
+                try {
+                    startActivity(new Intent(Settings.ACTION_REQUEST_MANAGE_MEDIA, Uri.parse("package:" + getPackageName())));
+                } catch (Exception e) { toast("Abra Configurações → Apps → Lumen → Gerenciar mídia"); }
+            });
         }
 
         @JavascriptInterface

@@ -197,15 +197,17 @@ public final class Backup {
             st.put("uploaded", Store.get(c).count());
             o.put("status", st);
         } catch (Exception ignored) { }
+        Space.put(o, c);
         return o.toString();
     }
 
     /** Muda as opções vindas da tela: {enabled, wifiOnly, charging, videos, folders:[...]} */
     static void apply(Context c, JSONObject o) {
         SharedPreferences.Editor e = sp(c).edit();
-        for (String k : new String[]{"enabled", "wifiOnly", "charging", "videos"}) {
+        for (String k : new String[]{"enabled", "wifiOnly", "charging", "videos", "freeAuto"}) {
             if (o.has(k)) e.putBoolean(k, o.optBoolean(k));
         }
+        if (o.has("freeDays")) { e.putInt("freeDays", Math.max(0, Math.min(3650, o.optInt("freeDays", 30)))); Space.forget(); }
         if (o.has("folders")) {
             JSONArray a = o.optJSONArray("folders");
             Set<String> s = new HashSet<>();

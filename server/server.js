@@ -943,6 +943,19 @@ route('POST', '/api/check', async (req, res) => {
   send(res, 200, { have });
 });
 
+/** Para o celular liberar espaço: só confirma o que está mesmo guardado (fora da lixeira, arquivo inteiro no disco). */
+route('POST', '/api/verify', async (req, res) => {
+  const b = await readJson(req);
+  const list = (Array.isArray(b.hashes) ? b.hashes : []).map(h => String(h).toLowerCase()).slice(0, 2000);
+  const safe = [];
+  for (const h of list) {
+    const r = st('SELECT path, size FROM media WHERE hash=? AND owner=? AND trashed IS NULL ORDER BY id LIMIT 1').get(h, req.user.id);
+    if (!r) continue;
+    try { const f = fs.statSync(abs(r.path)); if (f.isFile() && f.size > 0 && f.size === r.size) safe.push(h); } catch { }
+  }
+  send(res, 200, { safe });
+});
+
 route('GET', '/api/stats', (req, res) => {
   const U = req.user.id;
   const c = st(`SELECT
