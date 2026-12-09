@@ -82,6 +82,7 @@ addCol('albums', 'owner', 'INTEGER');
 addCol('sessions', 'user', 'INTEGER');
 addCol('media', 'place', 'TEXT');
 addCol('media', 'place_area', 'TEXT');
+addCol('media', 'dhash', 'TEXT');
 db.exec(`CREATE INDEX IF NOT EXISTS media_owner ON media(owner, taken); DELETE FROM sessions WHERE user IS NULL;`);
 const q = {};
 function st(sql) { return q[sql] || (q[sql] = db.prepare(sql)); }
@@ -293,7 +294,7 @@ async function pump() {
       await Promise.all(rows.map(r => ensure(r.id)));
     }
   } finally { pumping = false; }
-  if (typeof smart !== 'undefined') { fillPlaces(); smart.work(); faces.work(); }
+  if (typeof smart !== 'undefined') { fillPlaces(); dupes.work(); smart.work(); faces.work(); }
 }
 
 // ---------------- varredura da pasta ----------------
@@ -330,7 +331,7 @@ async function scan() {
         const k = known.get(r);
         if (!k) { insertFile(r, s); added++; }
         else if (k.size !== s.size || Math.abs(k.mtime - s.mtimeMs) > 2000) {
-          st('UPDATE media SET size=?,mtime=?,hash=NULL,state=0 WHERE id=?').run(s.size, Math.round(s.mtimeMs), k.id);
+          st('UPDATE media SET size=?,mtime=?,hash=NULL,dhash=NULL,state=0 WHERE id=?').run(s.size, Math.round(s.mtimeMs), k.id);
           fsp.unlink(previewPath(k.id)).catch(() => { });
           changed++;
         }
@@ -616,6 +617,7 @@ const smart = require('./smart').init({
   busy: () => !!st('SELECT 1 FROM media WHERE state=0 LIMIT 1').get(),
 });
 
+const dupes = require('./dupes').init({ st, thumbPath, sharp, bump: () => bump(), log: (...a) => console.log(...a) });
 const faces = require('./faces').init({
   db, st, DATA, bump: () => bump(), log: (...a) => console.log(...a),
   busy: () => !!st('SELECT 1 FROM media WHERE state=0 LIMIT 1').get(),
@@ -971,13 +973,33 @@ route('GET', '/api/places', (req, res) => {
     return { key: r.place, label: geo.labelOf(r.place), city, state, cc, n: r.n, cover: r.cover, lat: r.lat, lon: r.lon, last: r.last };
   }) });
 });
-route('GET', '/api/memories', (req, res) => {
+// ---------------- fotos repetidas ----------------
+route('GET', '/api/dupes', (req, res) => {
+  const g = dupes.groups(req.user.id);
+  send(res, 200, { groups: g, extra: g.reduce((n, x) => n + x.items.length - 1, 0), waiting: dupes.waiting(req.user.id) });
+});
+/** apaga (manda para a lixeira) as repetidas, deixando uma. A que fica herda os álbuns e o favorito. */
+route('POST', '/api/dupes/clean', async (req, res) => {
+  const b = await readJson(req);
+  const list = dupes.validate(req.user.id, Array.isArray(b.groups) ? b.groups : []);
+  let n = 0;
+  for (const { keep, remove } of list) {
+    for (const id of remove) {
+      for (const a of st('SELECT album FROM album_items WHERE media=?').all(id)) st('INSERT OR IGNORE INTO album_items(album,media,added) VALUES(?,?,?)').run(a.album, keep, Date.now());
+      st('UPDATE albums SET cover=? WHERE cover=?').run(keep, id);
+      if (st('SELECT fav FROM media WHERE id=?').get(id).fav) st('UPDATE media SET fav=1 WHERE id=?').run(keep);
+    }
+    n += await trash(remove);
+  }
+  send(res, 200, { ok: true, n });
+});
+route('GET', '/api/memories', (req, res, p, url) => {
   const U = req.user.id;
   // trabalho, documentos e prints não entram nas lembranças
   const cats = smart.assign(U, rev);
   const exclude = new Set([...(cats.get('trabalho') || []), ...(cats.get('documentos') || []), ...(cats.get('prints') || [])]);
   const nowWall = Date.now() - new Date().getTimezoneOffset() * 60000;
-  send(res, 200, { memories: memories.build({ st, owner: U, exclude, nowWall: toWall(Date.now()) || nowWall }) });
+  send(res, 200, { memories: memories.build({ st, owner: U, exclude, nowWall: toWall(Date.now()) || nowWall, lang: url.searchParams.get('lang') }) });
 });
 route('POST', '/api/people/rescan', (req, res) => send(res, 200, { ok: true, n: faces.rescan(req.user.id) }));
 route('POST', '/api/smart/rescan', (req, res) => send(res, 200, { ok: true, n: smart.rescan() }));
@@ -1128,8 +1150,8 @@ server.listen(PORT, () => {
   scan();
   autoEmptyTrash();
   setInterval(scan, SCAN_MIN * 60000);
-  setInterval(() => { fillPlaces(); smart.work(); faces.work(); }, 5 * 60000);
-  setTimeout(() => { fillPlaces(); smart.work(); faces.work(); }, 15000);
+  setInterval(() => { fillPlaces(); dupes.work(); smart.work(); faces.work(); }, 5 * 60000);
+  setTimeout(() => { fillPlaces(); dupes.work(); smart.work(); faces.work(); }, 15000);
   setInterval(autoEmptyTrash, 6 * 3600000);
 });
 for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { server.close(); try { db.close(); } catch { } process.exit(0); });

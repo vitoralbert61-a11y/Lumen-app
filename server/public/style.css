@@ -290,3 +290,28 @@ h3.sec { padding-right: 0; }
 .pin-ph { border-radius: 50%; border: 3px solid #fff; box-shadow: 0 2px 10px #0008; overflow: visible; background: var(--bg3); }
 .pin-ph img { width: 100%; height: 100%; object-fit: cover; border-radius: 50%; display: block; }
 .pin-ph b { position: absolute; right: -8px; top: -8px; min-width: 22px; height: 22px; padding: 0 5px; border-radius: 11px; background: var(--acc); color: #111; font-size: 12px; display: grid; place-items: center; }
+
+/* ---------- fotos repetidas ---------- */
+.dup-note { display: flex; align-items: center; gap: 10px; margin: 8px 14px 4px; padding: 10px 10px 10px 14px; border-radius: 14px; background: var(--bg2); border: 1px solid var(--line); font-size: 14px; }
+.dup-note > svg { width: 22px; height: 22px; fill: var(--acc); flex: none; }
+.dup-note span { flex: 1; line-height: 1.35; }
+.dup-note .chip { flex: none; }
+.dup-all { padding: 6px 14px 2px; }
+.dup-all .btn { width: 100%; max-width: 420px; }
+.dup-all .btn svg { width: 18px; height: 18px; fill: currentColor; }
+.dup { margin: 12px 14px; padding: 12px; border-radius: 16px; background: var(--bg2); border: 1px solid var(--line); }
+.dup-h { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 10px; font-size: 14px; }
+.dup-h small { color: var(--mut); }
+.dup-row { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 2px; }
+.dup-it { flex: none; width: 132px; text-align: left; color: var(--mut); font-size: 12px; line-height: 1.35; }
+.dup-it small { display: block; margin-top: 6px; word-break: break-word; }
+.dup-it small b { color: var(--acc); }
+.dup-im { position: relative; display: block; width: 132px; height: 132px; border-radius: 12px; overflow: hidden; background: var(--bg3); outline: 2px solid transparent; outline-offset: -2px; opacity: .6; transition: opacity .15s, outline-color .15s; }
+.dup-it.on .dup-im { outline-color: var(--acc); opacity: 1; }
+.dup-im img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.dup-ok { position: absolute; top: 6px; left: 6px; width: 26px; height: 26px; border-radius: 13px; background: var(--acc); display: grid; place-items: center; }
+.dup-ok svg { width: 18px; height: 18px; fill: #111; }
+.dup-fav { position: absolute; bottom: 6px; right: 6px; }
+.dup-fav svg { width: 18px; height: 18px; fill: #ff6b8a; }
+.dup-acts { display: flex; gap: 8px; justify-content: flex-end; margin-top: 10px; flex-wrap: wrap; }
+.dup-acts .chip svg { fill: currentColor; }

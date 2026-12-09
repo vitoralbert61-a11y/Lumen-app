@@ -1,9 +1,7 @@
 name: Imagem Docker do servidor
 
+# a imagem oficial agora é montada pelo repositório público vitoralbert61-a11y/lumen
 on:
-  push:
-    branches: [main]
-    paths: ['server/**', '.github/workflows/docker.yml']
   workflow_dispatch:
 
 permissions:

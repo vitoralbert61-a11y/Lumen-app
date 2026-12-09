@@ -2,7 +2,7 @@
 /* Lumen — galeria de fotos do Umbrel */
 (() => {
 const N = window.LumenNative || null;          // presente dentro do app Android
-const VERSION = '1.4.1';
+const VERSION = '1.5.0';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -41,6 +41,7 @@ const P = {
   file: 'M14 2H6c-1.1 0-1.99.9-1.99 2L4 20c0 1.1.89 2 1.99 2H18c1.1 0 2-.9 2-2V8l-6-6zM6 20V4h7v5h5v11H6z',
   cloud: 'M19.35 10.04C18.67 6.59 15.64 4 12 4 9.11 4 6.6 5.64 5.35 8.04 2.34 8.36 0 10.91 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM10 17l-3.5-3.5 1.41-1.41L10 14.17 15.18 9l1.41 1.41L10 17z',
   logout: 'M17 7l-1.41 1.41L18.17 11H8v2h10.17l-2.58 2.58L17 17l5-5zM4 5h8V3H4c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h8v-2H4V5z',
+  copies: 'M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z',
   people: 'M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z',
   merge: 'M17 20.41 18.41 19 15 15.59 13.59 17 17 20.41zM7.5 8H11v5.59L5.59 19 7 20.41l6-6V8h3.5L12 3.5 7.5 8z',
   label: 'M17.63 5.84C17.27 5.33 16.67 5 16 5L5 5.01C3.9 5.01 3 5.9 3 7v10c0 1.1.9 1.99 2 1.99L16 19c.67 0 1.27-.33 1.63-.84L22 12l-4.37-6.16zM16 17H5V7h11l3.55 5L16 17z',
@@ -435,11 +436,11 @@ async function render() {
   if (S.view) S.scroll[prev] = scrollY;
   if (prev !== r.view + '/' + r.arg) clearSel();
   S.view = r.view; S.arg = r.arg;
-  $$('.nav button').forEach(b => b.classList.toggle('on', b.dataset.v === ({ album: 'albuns', auto: 'albuns', pessoas: 'albuns', pessoa: 'albuns', lugares: 'albuns', lugar: 'albuns', mapa: 'albuns', favoritos: 'albuns', lixeira: 'albuns', videos: 'albuns', pasta: 'pastas', busca: 'fotos' }[r.view] || r.view)));
+  $$('.nav button').forEach(b => b.classList.toggle('on', b.dataset.v === ({ album: 'albuns', auto: 'albuns', pessoas: 'albuns', pessoa: 'albuns', lugares: 'albuns', lugar: 'albuns', mapa: 'albuns', favoritos: 'albuns', lixeira: 'albuns', repetidas: 'albuns', videos: 'albuns', pasta: 'pastas', busca: 'fotos' }[r.view] || r.view)));
   if (S.grid) { S.grid.destroy(); S.grid = null; }
   setupScrub(null);
   const main = $('#main');
-  const views = { fotos: vPhotos, albuns: vAlbums, album: vAlbum, auto: vAuto, pessoas: vPeople, pessoa: vPerson, lugares: vPlaces, lugar: vPlace, mapa: vMap, pastas: vFolders, pasta: vFolder, favoritos: vFavs, videos: vVideos, lixeira: vTrash, busca: vSearch, ajustes: vSettings };
+  const views = { fotos: vPhotos, albuns: vAlbums, album: vAlbum, auto: vAuto, pessoas: vPeople, pessoa: vPerson, lugares: vPlaces, lugar: vPlace, mapa: vMap, pastas: vFolders, pasta: vFolder, favoritos: vFavs, videos: vVideos, lixeira: vTrash, repetidas: vDupes, busca: vSearch, ajustes: vSettings };
   const fn = views[r.view] || vPhotos;
   main.onclick = null;
   main.replaceChildren();
@@ -473,6 +474,7 @@ async function vPhotos(main) {
   box.className = 'memories';
   main.append(box);
   gridView(main, S.all, { group: 'day' });
+  dupesNotice(box);
   api('memories').then(r => {
     S.memories = r.memories;
     if (!r.memories.length || !box.isConnected) { box.remove(); return; }
@@ -488,8 +490,8 @@ async function vAlbums(main) {
   S.albums = j.albums;
   if (!S.loaded) await loadAll();
   const favs = S.all.filter(x => x.f), vids = S.all.filter(x => x.k === 1);
-  let sm = null, pp = null, pl = null;
-  try { [sm, pp, pl] = await Promise.all([api('smart').catch(() => null), api('people').catch(() => null), api('places').catch(() => null)]); S.smartData = sm; } catch { }
+  let sm = null, pp = null, pl = null, dp = null;
+  try { [sm, pp, pl, dp] = await Promise.all([api('smart').catch(() => null), api('people').catch(() => null), api('places').catch(() => null), api('dupes').catch(() => null)]); S.smartData = sm; } catch { }
   clearTimeout(S.albTimer);
   const busy = x => x && (x.status === 'baixando' || x.status === 'analisando' || (x.total && x.done < x.total && x.status !== 'erro'));
   if (busy(sm) || busy(pp)) S.albTimer = setTimeout(() => { if (S.view === 'albuns' && !S.selecting && !sheets.length && !viewer) { const y = scrollY; render().then(() => scrollTo(0, y)); } }, 6000);
@@ -497,6 +499,7 @@ async function vAlbums(main) {
       <button class="chip" data-go="favoritos">${ic('heart')}Favoritos <span style="color:var(--mut)">${favs.length}</span></button>
       <button class="chip" data-go="videos">${ic('video')}Vídeos <span style="color:var(--mut)">${vids.length}</span></button>
       <button class="chip" data-go="lixeira">${ic('trash')}Lixeira</button>
+      ${dupesLeft(dp) ? `<button class="chip" data-go="repetidas">${ic('copies')}Repetidas <span style="color:var(--acc)">${dupesLeft(dp)}</span></button>` : ''}
     </div>
     ${j.albums.length ? '<h3 class="sec">Meus álbuns</h3>' : ''}<div class="cards">${j.albums.map(a => `<div class="card" data-alb="${a.id}"><div class="cv">${a.cover ? `<img src="${thumb(a.cover)}" alt="" loading="lazy">` : ic('albums')}</div><div class="nm">${esc(a.name)}</div><div class="ct">${plural(a.count, 'item', 'itens')}</div></div>`).join('')}
       <div class="card new" data-act="new-album"><div class="cv">${ic('plus')}</div><div class="nm">Novo álbum</div><div class="ct">Ou selecione fotos e toque em Adicionar a um álbum</div></div>
@@ -704,6 +707,76 @@ async function vTrash(main) {
     group: 'none', ctx: { trash: true },
     badge: it => { const left = Math.max(0, Math.ceil((it.tr + days * DAY - Date.now()) / DAY)); return left <= 1 ? 'último dia' : `${left} dias`; },
   });
+}
+
+// ---------- Repetidas ----------
+// grupos que o usuário mandou manter (neste aparelho): não pergunta de novo
+const dupKey = g => g.items.map(x => x.id).sort((a, b) => a - b).join(',');
+const dupIgnored = () => { try { return new Set(JSON.parse(localStorage.getItem('lumen-dup-ok') || '[]')); } catch { return new Set(); } };
+function dupIgnore(keys) { try { const s = dupIgnored(); keys.forEach(k => s.add(k)); localStorage.setItem('lumen-dup-ok', JSON.stringify([...s].slice(-2000))); } catch { } }
+const dupGroups = dp => { if (!dp) return []; const ig = dupIgnored(); return dp.groups.filter(g => !ig.has(dupKey(g))); };
+const dupesLeft = dp => dupGroups(dp).reduce((n, g) => n + g.items.length - 1, 0);
+/** pergunta na tela de Fotos quando acha repetidas novas */
+function dupesNotice(before) {
+  api('dupes').then(dp => {
+    const n = dupesLeft(dp);
+    let seen = 0; try { seen = +localStorage.getItem('lumen-dup-seen') || 0; } catch { }
+    if (!n || n <= seen || !before.isConnected || S.view !== 'fotos') return;
+    const el = document.createElement('div');
+    el.className = 'dup-note';
+    el.innerHTML = `${ic('copies')}<span>Achei ${plural(n, 'foto repetida', 'fotos repetidas')}. Quer apagar as cópias e deixar só 1 de cada?</span><button class="chip acc" data-r>Revisar</button><button class="ib sm" data-x title="Agora não">${ic('close')}</button>`;
+    el.querySelector('[data-r]').onclick = () => go('repetidas');
+    el.querySelector('[data-x]').onclick = () => { try { localStorage.setItem('lumen-dup-seen', n); } catch { } el.remove(); };
+    before.before(el);
+  }).catch(() => { });
+}
+function dupInfo(it) {
+  const dir = it.path.split('/').slice(0, -1).join(' / ') || 'Fotos';
+  return `${it.w && it.h ? `${it.w}×${it.h} · ` : ''}${bytes(it.size)}<br>${esc(dir)}`;
+}
+async function vDupes(main) {
+  setBar(topBar('Fotos repetidas', { back: true }));
+  const dp = await api('dupes');
+  const groups = dupGroups(dp);
+  const keep = new Map(groups.map(g => [dupKey(g), g.keep]));
+  const draw = () => {
+    if (!groups.length) {
+      main.innerHTML = emptyBox('copies', 'Nenhuma foto repetida', dp.waiting ? `Ainda conferindo ${plural(dp.waiting, 'foto', 'fotos')}… volte daqui a pouco.` : 'Quando o Lumen achar a mesma foto em mais de um arquivo, ela aparece aqui.');
+      return;
+    }
+    const extra = groups.reduce((n, g) => n + g.items.length - 1, 0);
+    main.innerHTML = `<div class="head"><p>${plural(groups.length, 'foto aparece', 'fotos aparecem')} mais de uma vez (${plural(extra, 'cópia', 'cópias')} a mais). Fica a marcada com ✓; toque em outra para trocar. As cópias vão para a lixeira e podem ser restauradas por ${(S.stats && S.stats.trashDays) || 30} dias.</p>
+      ${dp.waiting ? `<p class="smart-st">Ainda conferindo ${plural(dp.waiting, 'foto', 'fotos')}…</p>` : ''}</div>
+      <div class="dup-all"><button class="btn red" data-all>${ic('trash')}Apagar ${plural(extra, 'cópia', 'cópias')} e deixar 1 de cada</button></div>
+      ${groups.map((g, i) => { const k = keep.get(dupKey(g)); return `<section class="dup" data-g="${i}">
+        <div class="dup-h"><b>${g.kind === 'igual' ? 'Arquivos idênticos' : 'Mesma foto em outro arquivo'}</b><small>${esc(shortDate(g.t))}</small></div>
+        <div class="dup-row">${g.items.map(it => `<button class="dup-it${it.id === k ? ' on' : ''}" data-id="${it.id}"><span class="dup-im"><img src="${thumb(it.id)}" alt="" loading="lazy">${it.id === k ? `<i class="dup-ok">${ic('check')}</i>` : ''}${it.fav ? `<i class="dup-fav">${ic('heartf')}</i>` : ''}</span><small>${it.id === k ? '<b>Fica</b>' : 'Vai para a lixeira'}<br>${dupInfo(it)}</small></button>`).join('')}</div>
+        <div class="dup-acts"><button class="chip" data-keepall>Manter todas</button><button class="chip danger" data-one>${ic('trash')}Apagar ${g.items.length === 2 ? 'a outra' : 'as outras'}</button></div>
+      </section>`; }).join('')}`;
+  };
+  const clean = async list => {
+    const body = { groups: list.map(g => { const k = keep.get(dupKey(g)); return { keep: k, remove: g.items.map(x => x.id).filter(id => id !== k) }; }) };
+    const r = await api('dupes/clean', { body });
+    toast(plural(r.n, 'cópia foi para a lixeira', 'cópias foram para a lixeira'));
+    S.loaded = false;
+    for (const g of list) groups.splice(groups.indexOf(g), 1);
+    draw();
+  };
+  draw();
+  main.onclick = async e => {
+    const sec = e.target.closest('[data-g]');
+    if (e.target.closest('[data-all]')) {
+      const extra = groups.reduce((n, g) => n + g.items.length - 1, 0);
+      if (await confirmSheet(`Apagar ${plural(extra, 'cópia', 'cópias')}?`, 'Fica 1 de cada foto (a marcada com ✓). As cópias vão para a lixeira; álbuns e favoritos passam para a que fica.', 'Apagar cópias', true)) clean(groups.slice()).catch(fail);
+      return;
+    }
+    if (!sec) return;
+    const g = groups[+sec.dataset.g];
+    const it = e.target.closest('[data-id]');
+    if (it) { keep.set(dupKey(g), +it.dataset.id); const y = scrollY; draw(); scrollTo(0, y); return; }
+    if (e.target.closest('[data-keepall]')) { dupIgnore([dupKey(g)]); groups.splice(groups.indexOf(g), 1); const y = scrollY; draw(); scrollTo(0, y); toast('Ok, não pergunto mais sobre essas'); return; }
+    if (e.target.closest('[data-one]')) clean([g]).catch(fail);
+  };
 }
 
 // ---------- Pastas ----------
