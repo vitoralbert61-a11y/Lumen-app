@@ -2,7 +2,7 @@
 /* Lumen — galeria de fotos do Umbrel */
 (() => {
 const N = window.LumenNative || null;          // presente dentro do app Android
-const VERSION = '1.5.1';
+const VERSION = '1.6.0';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -1636,7 +1636,16 @@ async function refresh(force) {
   try {
     const st = await api('stats');
     S.stats = st;
-    if (!force && st.rev === S.rev) return;
+    const aiOnly = !force && st.rev === S.rev;
+    if (aiOnly) {
+      // só a análise mudou (categorias, rostos, lugares): atualiza só as telas que mostram isso
+      if (st.arev === S.arev) return;
+      S.arev = st.arev;
+      if (viewer || S.selecting || sheets.length || !['pessoas', 'lugares', 'auto', 'repetidas', 'mapa'].includes(S.view)) return;
+      const y = scrollY; await render(); window.scrollTo(0, y);
+      return;
+    }
+    S.arev = st.arev;
     if (viewer || S.selecting || sheets.length) return;
     if (['fotos', 'favoritos', 'videos', 'busca'].includes(S.view) || force) { await loadAll(); }
     if (S.view !== 'ajustes') {

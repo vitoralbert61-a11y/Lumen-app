@@ -114,6 +114,8 @@ public class MainActivity extends ComponentActivity {
         s.setMediaPlaybackRequiresUserGesture(false);
         s.setAllowFileAccess(false);
         s.setSupportZoom(false);
+        s.setCacheMode(WebSettings.LOAD_DEFAULT); // usa as miniaturas já baixadas (o servidor manda guardar por 1 ano)
+        s.setOffscreenPreRaster(true);            // rolagem mais lisa
         CookieManager.getInstance().setAcceptCookie(true);
 
         web.setWebViewClient(new WebViewClient() {
@@ -213,11 +215,14 @@ public class MainActivity extends ComponentActivity {
     protected void onStart() {
         super.onStart();
         Backup.listener = uploaded -> { if (uploaded) js("window.__lumenUploaded && window.__lumenUploaded()"); };
+        if (web != null) { web.onResume(); web.resumeTimers(); }
     }
 
     @Override
     protected void onStop() {
         Backup.listener = null;
+        // app em segundo plano: a página para de consultar o servidor (economiza bateria e dados)
+        if (web != null) { web.onPause(); web.pauseTimers(); }
         super.onStop();
     }
 

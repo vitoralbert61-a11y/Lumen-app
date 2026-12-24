@@ -5,6 +5,8 @@ const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
 const crypto = require('crypto');
+const zlib = require('zlib');
+const APP_VERSION = require('./package.json').version;
 const { spawn } = require('child_process');
 const { DatabaseSync } = require('node:sqlite');
 const sharp = require('sharp');
@@ -84,10 +86,24 @@ addCol('media', 'place', 'TEXT');
 addCol('media', 'place_area', 'TEXT');
 addCol('media', 'dhash', 'TEXT');
 db.exec(`CREATE INDEX IF NOT EXISTS media_owner ON media(owner, taken); DELETE FROM sessions WHERE user IS NULL;`);
+// índices para as telas e para o trabalho em segundo plano
+db.exec(`CREATE INDEX IF NOT EXISTS media_state ON media(state);
+  CREATE INDEX IF NOT EXISTS media_place ON media(owner, place);
+  CREATE INDEX IF NOT EXISTS album_items_media ON album_items(media);`);
+db.exec('PRAGMA temp_store=MEMORY; PRAGMA cache_size=-16000;');
+// o SQLite revê as estatísticas dos índices para escolher o caminho mais rápido
+const optimize = () => { try { db.exec('PRAGMA optimize'); } catch { } };
+setTimeout(optimize, 60000);
+setInterval(optimize, 24 * 3600000);
 const q = {};
 function st(sql) { return q[sql] || (q[sql] = db.prepare(sql)); }
 let rev = Date.now();
 function bump() { rev++; }
+// mudanças só da análise (categorias, rostos, lugares, repetidas): não mexem na lista de fotos,
+// então a linha do tempo não precisa recarregar por causa delas
+let arev = Date.now();
+function bumpAI() { arev++; }
+const aiRev = () => rev + '.' + arev;
 
 // ---------------- datas ----------------
 const dtf = new Intl.DateTimeFormat('en-US', { timeZone: TZ, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
@@ -525,9 +541,30 @@ function createUser({ name, login, password }, admin) {
 
 // ---------------- HTTP ----------------
 function httpErr(code, msg) { const e = new Error(msg); e.status = code; return e; }
+/** Resposta JSON. Em GET: ETag (o navegador recebe "nada mudou" sem baixar de novo) e gzip quando compensa. */
 function send(res, code, body, headers = {}) {
-  const buf = Buffer.isBuffer(body) ? body : Buffer.from(typeof body === 'string' ? body : JSON.stringify(body));
-  res.writeHead(code, Object.assign({ 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': buf.length }, headers));
+  let buf = Buffer.isBuffer(body) ? body : Buffer.from(typeof body === 'string' ? body : JSON.stringify(body));
+  const req = res.req;
+  const h = Object.assign({ 'Content-Type': 'application/json; charset=utf-8' }, headers);
+  if (req && req.method === 'GET' && code === 200 && !h['Cache-Control']) {
+    const etag = '"' + crypto.createHash('sha1').update(buf).digest('base64url').slice(0, 20) + '"';
+    h.ETag = etag;
+    h['Cache-Control'] = 'private, no-cache';
+    if (req.headers['if-none-match'] === etag) { res.writeHead(304, h); return res.end(); }
+  }
+  if (req && buf.length > 1400 && /\bgzip\b/.test(req.headers['accept-encoding'] || '')) {
+    h['Content-Encoding'] = 'gzip';
+    h.Vary = 'Accept-Encoding';
+    zlib.gzip(buf, { level: 5 }, (err, gz) => {
+      if (err) { delete h['Content-Encoding']; gz = buf; }
+      h['Content-Length'] = gz.length;
+      res.writeHead(code, h);
+      res.end(gz);
+    });
+    return;
+  }
+  h['Content-Length'] = buf.length;
+  res.writeHead(code, h);
   res.end(buf);
 }
 async function readJson(req, limit = 4 << 20) {
@@ -609,17 +646,17 @@ function fillPlaces() {
     const p = geo.placeOf(r.lat, r.lon);
     st('UPDATE media SET place=?, place_area=? WHERE id=?').run(p ? p.key : '', p ? p.area : '', r.id);
   }
-  if (rows.length) bump();
+  if (rows.length) bumpAI();
 }
 const smart = require('./smart').init({
-  db, st, DATA, thumbPath, bump: () => bump(), log: (...a) => console.log(...a),
+  db, st, DATA, thumbPath, bump: () => bumpAI(), log: (...a) => console.log(...a),
   mediaWithFaces: owner => faces.mediaWithFaces(owner),
   busy: () => !!st('SELECT 1 FROM media WHERE state=0 LIMIT 1').get(),
 });
 
-const dupes = require('./dupes').init({ st, thumbPath, sharp, bump: () => bump(), log: (...a) => console.log(...a) });
+const dupes = require('./dupes').init({ st, thumbPath, sharp, bump: () => bumpAI(), log: (...a) => console.log(...a) });
 const faces = require('./faces').init({
-  db, st, DATA, bump: () => bump(), log: (...a) => console.log(...a),
+  db, st, DATA, bump: () => bumpAI(), log: (...a) => console.log(...a),
   busy: () => !!st('SELECT 1 FROM media WHERE state=0 LIMIT 1').get(),
   sourceFor: async (row) => { const s = await imageSource(abs(row.path)); return { path: s.src, tmp: !!s.tmp }; },
 });
@@ -743,7 +780,7 @@ route('GET', '/api/media', (req, res, p, url) => {
     rows = st(`SELECT ${listCols.split(',').map(c => 'm.' + c).join(',')} FROM album_items a JOIN media m ON m.id=a.media WHERE a.album=? AND m.owner=? AND m.trashed IS NULL ORDER BY m.taken DESC`).all(+sp.get('album'), U);
   }
   else if (sp.get('smart')) {
-    const list = smart.assign(U, rev).get(sp.get('smart')) || [];
+    const list = smart.assign(U, aiRev()).get(sp.get('smart')) || [];
     const set = new Set(list);
     rows = st(`SELECT ${listCols} FROM media WHERE owner=? AND trashed IS NULL ORDER BY taken DESC, id DESC`).all(U).filter(r => set.has(r.id));
   }
@@ -752,7 +789,7 @@ route('GET', '/api/media', (req, res, p, url) => {
   }
   else if (sp.get('ids')) {
     const want = sp.get('ids').split(',').map(Number).filter(Number.isInteger).slice(0, 500);
-    const byId = new Map(st(`SELECT ${listCols} FROM media WHERE owner=? AND trashed IS NULL`).all(U).map(r => [r.id, r]));
+    const byId = new Map(want.length ? db.prepare(`SELECT ${listCols} FROM media WHERE owner=? AND trashed IS NULL AND id IN (${want.map(() => '?').join(',')})`).all(U, ...want).map(r => [r.id, r]) : []);
     rows = want.map(id => byId.get(id)).filter(Boolean);
   }
   else if (sp.get('person')) {
@@ -967,7 +1004,7 @@ route('GET', '/api/stats', (req, res) => {
      SUM(CASE WHEN state=-1 THEN 1 ELSE 0 END) failed
      FROM media WHERE owner=?`).get(U);
   const devices = st(`SELECT device, COUNT(*) n, MAX(added) last FROM media WHERE owner=? AND device IS NOT NULL GROUP BY device ORDER BY last DESC`).all(U);
-  send(res, 200, Object.assign({ rev, scanning, lastScan, trashDays: TRASH_DAYS, disk: diskInfo(), devices, user: publicUser(req.user) }, c));
+  send(res, 200, Object.assign({ rev, arev, scanning, lastScan, trashDays: TRASH_DAYS, disk: diskInfo(), devices, user: publicUser(req.user) }, c));
 });
 route('POST', '/api/rescan', (req, res) => { scan(); send(res, 200, { ok: true }); });
 
@@ -1009,7 +1046,7 @@ route('POST', '/api/dupes/clean', async (req, res) => {
 route('GET', '/api/memories', (req, res, p, url) => {
   const U = req.user.id;
   // trabalho, documentos e prints não entram nas lembranças
-  const cats = smart.assign(U, rev);
+  const cats = smart.assign(U, aiRev());
   const exclude = new Set([...(cats.get('trabalho') || []), ...(cats.get('documentos') || []), ...(cats.get('prints') || [])]);
   const nowWall = Date.now() - new Date().getTimezoneOffset() * 60000;
   send(res, 200, { memories: memories.build({ st, owner: U, exclude, nowWall: toWall(Date.now()) || nowWall, lang: url.searchParams.get('lang') }) });
@@ -1059,7 +1096,7 @@ route('POST', '/api/people/:id/remove', async (req, res, p) => {
 // ---------------- separação automática (IA) ----------------
 route('GET', '/api/smart', (req, res) => {
   const U = req.user.id;
-  const map = smart.assign(U, rev);
+  const map = smart.assign(U, aiRev());
   const cats = smart.cats(U).map(c => {
     const ids = map.get(c.key) || [];
     return Object.assign(c, { count: ids.length, cover: ids[0] || null });
@@ -1100,7 +1137,7 @@ route('POST', '/api/smart/album', async (req, res) => {
   const b = await readJson(req);
   const key = String(b.key);
   if (!smart.isKey(req.user.id, key)) throw httpErr(404, 'categoria não existe');
-  const list = smart.assign(req.user.id, rev).get(key) || [];
+  const list = smart.assign(req.user.id, aiRev()).get(key) || [];
   const cat = smart.cats(req.user.id).find(c => c.key === key);
   const name = String(b.name || cat.name).trim().slice(0, 120);
   const id = Number(st('INSERT INTO albums(name,created,owner) VALUES(?,?,?)').run(name, Date.now(), req.user.id).lastInsertRowid);
@@ -1110,14 +1147,42 @@ route('POST', '/api/smart/album', async (req, res) => {
 });
 
 
-async function staticFile(req, res, pathname) {
+// arquivos de texto (site e mapa) comprimidos uma vez e guardados na memória
+const TEXT_EXT = new Set(['.html', '.js', '.css', '.svg', '.json', '.webmanifest']);
+const textCache = new Map();
+async function sendText(req, res, f, type, cache, transform) {
+  const stt = await fsp.stat(f);
+  let c = textCache.get(f);
+  if (!c || c.mtime !== stt.mtimeMs) {
+    let raw = await fsp.readFile(f);
+    if (transform) raw = Buffer.from(transform(raw.toString('utf8')));
+    c = { mtime: stt.mtimeMs, raw, gz: zlib.gzipSync(raw, { level: 9 }), etag: '"' + crypto.createHash('sha1').update(raw).digest('base64url').slice(0, 20) + '"' };
+    textCache.set(f, c);
+  }
+  const h = { 'Content-Type': type, 'Cache-Control': cache, ETag: c.etag, Vary: 'Accept-Encoding' };
+  if (req.headers['if-none-match'] === c.etag) { res.writeHead(304, h); return res.end(); }
+  const gz = /\bgzip\b/.test(req.headers['accept-encoding'] || '');
+  const body = gz ? c.gz : c.raw;
+  if (gz) h['Content-Encoding'] = 'gzip';
+  h['Content-Length'] = body.length;
+  res.writeHead(200, h);
+  res.end(req.method === 'HEAD' ? undefined : body);
+}
+
+async function staticFile(req, res, pathname, url) {
   let p = decodeURIComponent(pathname);
   if (p === '/') p = '/index.html';
   const f = path.join(PUB, path.normalize(p).replace(/^(\.\.[\/\\])+/, ''));
   if (!f.startsWith(PUB)) return send(res, 403, { error: 'proibido' });
   try { if (!(await fsp.stat(f)).isFile()) throw 0; } catch { return staticFile(req, res, '/index.html'); }
   const ext = path.extname(f);
-  return sendFile(req, res, f, MIME[ext] || 'application/octet-stream', { 'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=300' });
+  const type = MIME[ext] || 'application/octet-stream';
+  if (ext === '.html') // a versão do Lumen vai no endereço do app.js e do style.css: atualizou, o navegador baixa na hora
+    return sendText(req, res, f, type, 'no-cache', t => t.replace(/(app\.js|style\.css)\?v=[^"']*/g, `$1?v=${APP_VERSION}`));
+  // com a versão certa no endereço, pode guardar por um ano sem perguntar de novo
+  const cache = url && url.searchParams.get('v') === APP_VERSION ? 'public, max-age=31536000, immutable' : 'public, max-age=300';
+  if (TEXT_EXT.has(ext)) return sendText(req, res, f, type, cache);
+  return sendFile(req, res, f, type, { 'Cache-Control': cache });
 }
 
 const server = http.createServer(async (req, res) => {
@@ -1144,9 +1209,11 @@ const server = http.createServer(async (req, res) => {
       const dir = path.dirname(require.resolve('leaflet/dist/leaflet.js'));
       const f = path.join(dir, path.normalize(url.pathname.slice('/vendor/leaflet/'.length)).replace(/^(\.\.[\/\\])+/, ''));
       if (!f.startsWith(dir)) return send(res, 403, { error: 'proibido' });
-      return sendFile(req, res, f, MIME[path.extname(f)] || 'application/octet-stream', { 'Cache-Control': 'public, max-age=86400' });
+      const ext = path.extname(f);
+      try { if (TEXT_EXT.has(ext)) return await sendText(req, res, f, MIME[ext] || 'text/plain', 'public, max-age=604800'); } catch { return send(res, 404, { error: 'não existe' }); }
+      return sendFile(req, res, f, MIME[ext] || 'application/octet-stream', { 'Cache-Control': 'public, max-age=604800' });
     }
-    return await staticFile(req, res, url.pathname);
+    return await staticFile(req, res, url.pathname, url);
   } catch (e) {
     if (!e.status) console.log('erro em', req.method, url.pathname, '-', e.message);
     if (!res.headersSent) send(res, e.status || 500, { error: e.message || 'erro' });

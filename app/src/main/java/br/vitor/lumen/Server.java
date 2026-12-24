@@ -72,16 +72,50 @@ public final class Server {
         return l;
     }
 
-    /** Endereço que responde agora (casa → Tailscale), ou null se nenhum responder. */
+    private static final java.util.concurrent.ExecutorService PROBE = java.util.concurrent.Executors.newCachedThreadPool();
+
+    /** Endereço que responde agora, ou null se nenhum responder.
+     *  Testa casa e Tailscale ao mesmo tempo: em casa ganha o endereço de casa (mais rápido);
+     *  fora de casa não precisa esperar o de casa desistir para usar o Tailscale. */
     public synchronized String find() {
         long now = System.currentTimeMillis();
         if (active != null && now - activeAt < 30000) return active;
         if (active != null && ping(active)) { activeAt = now; return active; }
         active = null;
-        for (String b : candidates()) {
-            if (ping(b)) { active = b; activeAt = System.currentTimeMillis(); return b; }
+        List<String> cands = candidates();
+        if (cands.isEmpty()) return null;
+        List<java.util.concurrent.Future<Boolean>> fs = new ArrayList<>();
+        for (String b : cands) fs.add(PROBE.submit(() -> ping(b)));
+        long start = System.currentTimeMillis(), limit = start + 7000;
+        try {
+            while (System.currentTimeMillis() < limit) {
+                // a primeira da lista (casa) tem preferência; as outras valem se a de casa falhou
+                // ou se ainda não respondeu depois de 700 ms
+                boolean firstDone = fs.get(0).isDone();
+                if (firstDone && Boolean.TRUE.equals(get(fs.get(0)))) return pick(cands.get(0));
+                for (int i = 1; i < fs.size(); i++) {
+                    if (fs.get(i).isDone() && Boolean.TRUE.equals(get(fs.get(i)))
+                            && (firstDone || System.currentTimeMillis() - start > 700)) return pick(cands.get(i));
+                }
+                boolean all = true;
+                for (java.util.concurrent.Future<Boolean> f : fs) all &= f.isDone();
+                if (all) return null;
+                Thread.sleep(40);
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         }
         return null;
+    }
+
+    private static Boolean get(java.util.concurrent.Future<Boolean> f) {
+        try { return f.get(); } catch (Exception e) { return false; }
+    }
+
+    private String pick(String b) {
+        active = b;
+        activeAt = System.currentTimeMillis();
+        return b;
     }
 
     /** Esquece o endereço escolhido (a rede mudou). */

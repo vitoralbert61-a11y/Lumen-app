@@ -377,12 +377,35 @@ public final class Backup {
         InputStream body = code >= 400 ? con.getErrorStream() : con.getInputStream();
         String txt = body == null ? "" : new String(Server.readAll(body), StandardCharsets.UTF_8);
         con.disconnect();
-        if (code == 401) throw new IOException("O servidor pediu senha: abra o app e entre de novo");
+        if (code == 401) throw new Auth();
         if (code >= 400) {
             String msg = txt;
             try { msg = new JSONObject(txt).optString("error", txt); } catch (Exception ignored) { }
-            throw new IOException("Servidor recusou " + it.name + ": " + msg);
+            if (code >= 500) throw new IOException("erro " + code + " no servidor: " + msg);
+            throw new Refused(msg);
         }
+    }
+
+    /** o servidor pediu login de novo */
+    static final class Auth extends IOException { Auth() { super("O servidor pediu senha: abra o app e entre de novo"); } }
+    /** o servidor recusou este arquivo (não adianta tentar de novo agora) */
+    static final class Refused extends IOException { Refused(String m) { super(m); } }
+
+    /** envia; se a conexão falhar, espera um pouco e tenta mais 2 vezes (procurando o servidor de novo) */
+    private static void uploadRetry(Context c, Server srv, Item it, String device, BackupWorker worker) throws IOException {
+        IOException last = null;
+        for (int attempt = 0; attempt < 3; attempt++) {
+            if (worker != null && worker.isStopped()) throw new IOException("parado");
+            try { upload(c, srv, it, device); return; }
+            catch (Auth | Refused e) { throw e; }
+            catch (IOException e) {
+                last = e;
+                try { Thread.sleep(2000L * (attempt + 1)); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); throw e; }
+                srv.reset();
+                if (srv.find() == null) throw e;
+            }
+        }
+        throw last;
     }
 
     private static String enc(String s) {
@@ -393,8 +416,8 @@ public final class Backup {
     static void run(Context c, BackupWorker worker, boolean manual) {
         if (!RUNNING.compareAndSet(false, true)) return;
         boolean uploaded = false, skipped = false;
-        int pending = 0;
-        String error = null;
+        int pending = 0, failed = 0;
+        String error = null, lastFail = null;
         try {
             notifyUi(false);
             SharedPreferences p = sp(c);
@@ -445,8 +468,22 @@ public final class Backup {
                         status(c, done, total, it.name);
                         if (worker != null) worker.progress("Enviando " + (done + 1) + " de " + total, done, total);
                         notifyUi(false);
-                        upload(c, srv, it, device);
-                        uploaded = true;
+                        try {
+                            uploadRetry(c, srv, it, device, worker);
+                            uploaded = true;
+                        } catch (Auth e) {
+                            error = e.getMessage();
+                            return;
+                        } catch (IOException e) {
+                            if (worker != null && worker.isStopped()) return;
+                            // um arquivo com problema não para o backup: pula e tenta de novo na próxima vez
+                            failed++;
+                            lastFail = it.name + ": " + (e.getMessage() == null ? e.toString() : e.getMessage());
+                            if (srv.find() == null) { error = "A conexão com o servidor caiu. Tento de novo no próximo backup."; return; }
+                            done++;
+                            status(c, done, total, it.name);
+                            continue;
+                        }
                     }
                     store.mark(it.id, it.mod, it.hash);
                     done++;
@@ -458,6 +495,8 @@ public final class Backup {
         } catch (Exception e) {
             error = e.getMessage() == null ? e.toString() : e.getMessage();
         } finally {
+            if (error == null && failed > 0)
+                error = (failed == 1 ? "1 arquivo não foi enviado" : failed + " arquivos não foram enviados") + " (" + lastFail + "). Tento de novo no próximo backup.";
             RUNNING.set(false);
             if (skipped) status(c, 0, 0, "");
             else finish(c, error, Math.max(0, pending));
