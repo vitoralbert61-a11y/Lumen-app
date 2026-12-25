@@ -19,6 +19,9 @@ public class BackupWorker extends Worker {
     @NonNull
     @Override
     public Result doWork() {
+        boolean watch = getInputData().getBoolean("watch", false);
+        // veio de foto nova na galeria: já deixa armado o próximo aviso (roda depois deste terminar)
+        if (watch) Backup.watch(getApplicationContext(), androidx.work.ExistingWorkPolicy.APPEND_OR_REPLACE);
         Backup.run(getApplicationContext(), this, getInputData().getBoolean("manual", false));
         return Result.success();
     }

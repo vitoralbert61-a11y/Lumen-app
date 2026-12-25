@@ -208,7 +208,24 @@ public class MainActivity extends ComponentActivity {
         } catch (Exception ignored) { }
 
         Backup.schedule(this);
-        connect(null);
+        Memories.schedule(this);
+        connect(memoryHash(getIntent()));
+    }
+
+    /** veio de uma notificação de lembrança: endereço que abre a lembrança na galeria */
+    private static String memoryHash(Intent i) {
+        String k = i == null ? null : i.getStringExtra(Memories.EXTRA);
+        return k == null || k.isEmpty() ? null : "#/lembranca/" + Uri.encode(k);
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        String h = memoryHash(intent);
+        if (h == null) return;
+        if (currentBase != null) js("location.hash=" + JSONObject.quote(h));
+        else connect(h);
     }
 
     @Override
@@ -502,6 +519,16 @@ public class MainActivity extends ComponentActivity {
         @JavascriptInterface
         public String version() {
             try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Exception e) { return ""; }
+        }
+
+        /** mostra agora a lembrança que seria avisada (para conferir as notificações) */
+        @JavascriptInterface
+        public void memTest() {
+            io.execute(() -> {
+                String t = null;
+                try { t = Memories.check(MainActivity.this, true); } catch (Exception ignored) { }
+                if (t == null) toast("Nenhuma lembrança nova para avisar agora");
+            });
         }
 
         /** confere quanto dá para liberar (o resultado aparece em getBackupState) */

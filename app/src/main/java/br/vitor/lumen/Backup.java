@@ -59,6 +59,7 @@ public final class Backup {
     static final String CHANNEL = "backup";
     static final int NOTIF_ID = 4700;
     private static final AtomicBoolean RUNNING = new AtomicBoolean();
+    private static final AtomicBoolean AGAIN = new AtomicBoolean();
 
     public interface Listener { void changed(boolean uploadedSomething); }
     static volatile Listener listener;
@@ -198,13 +199,17 @@ public final class Backup {
             o.put("status", st);
         } catch (Exception ignored) { }
         Space.put(o, c);
+        try {
+            o.put("memNotify", Memories.enabled(c));
+            o.put("notifOk", Build.VERSION.SDK_INT < 33 || c.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED);
+        } catch (Exception ignored) { }
         return o.toString();
     }
 
     /** Muda as opções vindas da tela: {enabled, wifiOnly, charging, videos, folders:[...]} */
     static void apply(Context c, JSONObject o) {
         SharedPreferences.Editor e = sp(c).edit();
-        for (String k : new String[]{"enabled", "wifiOnly", "charging", "videos", "freeAuto"}) {
+        for (String k : new String[]{"enabled", "wifiOnly", "charging", "videos", "freeAuto", "memNotify"}) {
             if (o.has(k)) e.putBoolean(k, o.optBoolean(k));
         }
         if (o.has("freeDays")) { e.putInt("freeDays", Math.max(0, Math.min(3650, o.optInt("freeDays", 30)))); Space.forget(); }
@@ -216,6 +221,7 @@ public final class Backup {
         }
         e.apply();
         schedule(c);
+        Memories.schedule(c);
         if (o.optBoolean("enabled", false)) runNow(c);
     }
 
@@ -225,8 +231,10 @@ public final class Backup {
         WorkManager wm = WorkManager.getInstance(c);
         if (!p.getBoolean("enabled", false)) {
             wm.cancelUniqueWork("lumen-auto");
+            wm.cancelUniqueWork("lumen-new");
             return;
         }
+        watch(c, ExistingWorkPolicy.REPLACE);
         Constraints cons = new Constraints.Builder()
                 .setRequiredNetworkType(p.getBoolean("wifiOnly", true) ? NetworkType.UNMETERED : NetworkType.CONNECTED)
                 .setRequiresCharging(p.getBoolean("charging", false))
@@ -235,6 +243,28 @@ public final class Backup {
                 .setConstraints(cons)
                 .build();
         wm.enqueueUniquePeriodicWork("lumen-auto", ExistingPeriodicWorkPolicy.UPDATE, req);
+    }
+
+    /**
+     * Backup na hora: o Android avisa quando entra foto ou vídeo novo na galeria e o backup roda
+     * alguns segundos depois (respeitando "só no Wi-Fi" e "só carregando").
+     * Esse aviso vale uma vez; depois de cada backup ele é armado de novo.
+     */
+    static void watch(Context c, ExistingWorkPolicy policy) {
+        SharedPreferences p = sp(c);
+        if (!p.getBoolean("enabled", false)) return;
+        Constraints.Builder b = new Constraints.Builder()
+                .setRequiredNetworkType(p.getBoolean("wifiOnly", true) ? NetworkType.UNMETERED : NetworkType.CONNECTED)
+                .setRequiresCharging(p.getBoolean("charging", false))
+                .addContentUriTrigger(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, true)
+                .setTriggerContentUpdateDelay(java.time.Duration.ofSeconds(8))   // espera a câmera terminar de gravar
+                .setTriggerContentMaxDelay(java.time.Duration.ofSeconds(60));
+        if (p.getBoolean("videos", true)) b.addContentUriTrigger(android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true);
+        OneTimeWorkRequest req = new OneTimeWorkRequest.Builder(BackupWorker.class)
+                .setConstraints(b.build())
+                .setInputData(new Data.Builder().putBoolean("watch", true).build())
+                .build();
+        WorkManager.getInstance(c).enqueueUniqueWork("lumen-new", policy, req);
     }
 
     /** Backup agora (botão, ou ao abrir o app). */
@@ -413,22 +443,31 @@ public final class Backup {
     }
 
     /** Roda um backup completo. worker pode ser null. */
+    /** Roda o backup. Se pedirem outro enquanto este roda (foto nova chegou), roda de novo no fim. */
     static void run(Context c, BackupWorker worker, boolean manual) {
-        if (!RUNNING.compareAndSet(false, true)) return;
+        for (int i = 0; i < 5; i++) {
+            if (!runOnce(c, worker, manual)) return;     // outro backup está rodando: ele roda de novo no fim
+            if (!AGAIN.getAndSet(false)) return;
+            if (worker != null && worker.isStopped()) return;
+        }
+    }
+
+    private static boolean runOnce(Context c, BackupWorker worker, boolean manual) {
+        if (!RUNNING.compareAndSet(false, true)) { AGAIN.set(true); return false; }
         boolean uploaded = false, skipped = false;
         int pending = 0, failed = 0;
         String error = null, lastFail = null;
         try {
             notifyUi(false);
             SharedPreferences p = sp(c);
-            if (!manual && !p.getBoolean("enabled", false)) { skipped = true; return; }
-            if ("denied".equals(permission(c))) { error = "Sem permissão para ler as fotos"; return; }
+            if (!manual && !p.getBoolean("enabled", false)) { skipped = true; return true; }
+            if ("denied".equals(permission(c))) { error = "Sem permissão para ler as fotos"; return true; }
             // fora das condições escolhidas (Wi-Fi / carregando): tenta de novo na próxima rodada
-            if (!manual && p.getBoolean("wifiOnly", true) && !unmetered(c)) { skipped = true; return; }
-            if (!manual && p.getBoolean("charging", false) && !charging(c)) { skipped = true; return; }
+            if (!manual && p.getBoolean("wifiOnly", true) && !unmetered(c)) { skipped = true; return true; }
+            if (!manual && p.getBoolean("charging", false) && !charging(c)) { skipped = true; return true; }
 
             Server srv = Server.get(c);
-            if (srv.find() == null) { error = "Servidor não encontrado. Em casa, confira o Wi-Fi; fora, ligue o Tailscale."; return; }
+            if (srv.find() == null) { error = "Servidor não encontrado. Em casa, confira o Wi-Fi; fora, ligue o Tailscale."; return true; }
 
             forgetFolders();
             Store store = Store.get(c);
@@ -436,7 +475,7 @@ public final class Backup {
             List<Item> todo = new ArrayList<>();
             for (Item it : all) if (!store.isDone(it.id, it.mod)) todo.add(it);
             pending = todo.size();
-            if (todo.isEmpty()) return;
+            if (todo.isEmpty()) return true;
 
             String device = deviceName(c);
             int total = todo.size(), done = 0;
@@ -449,21 +488,21 @@ public final class Backup {
                 JSONArray hs = new JSONArray();
                 List<Item> ok = new ArrayList<>();
                 for (Item it : batch) {
-                    if (worker != null && worker.isStopped()) return;
+                    if (worker != null && worker.isStopped()) return true;
                     try { hash(c, it); hs.put(it.hash); ok.add(it); }
                     catch (IOException e) { done++; pending--; } // arquivo sumiu ou ilegível: pula
                 }
                 Set<String> have = new HashSet<>();
                 if (hs.length() > 0) {
                     Server.Resp r = srv.request("POST", "/api/check", new JSONObject().put("hashes", hs).toString().getBytes(StandardCharsets.UTF_8));
-                    if (r.status == 401) { error = "O servidor pediu senha: abra o app e entre de novo"; return; }
+                    if (r.status == 401) { error = "O servidor pediu senha: abra o app e entre de novo"; return true; }
                     if (r.status >= 400) throw new IOException("erro " + r.status + " no servidor");
                     JSONArray a = new JSONObject(r.text()).optJSONArray("have");
                     if (a != null) for (int i = 0; i < a.length(); i++) have.add(a.optString(i));
                 }
                 // 2) envia só o que falta
                 for (Item it : ok) {
-                    if (worker != null && worker.isStopped()) return;
+                    if (worker != null && worker.isStopped()) return true;
                     if (!have.contains(it.hash)) {
                         status(c, done, total, it.name);
                         if (worker != null) worker.progress("Enviando " + (done + 1) + " de " + total, done, total);
@@ -473,13 +512,13 @@ public final class Backup {
                             uploaded = true;
                         } catch (Auth e) {
                             error = e.getMessage();
-                            return;
+                            return true;
                         } catch (IOException e) {
-                            if (worker != null && worker.isStopped()) return;
+                            if (worker != null && worker.isStopped()) return true;
                             // um arquivo com problema não para o backup: pula e tenta de novo na próxima vez
                             failed++;
                             lastFail = it.name + ": " + (e.getMessage() == null ? e.toString() : e.getMessage());
-                            if (srv.find() == null) { error = "A conexão com o servidor caiu. Tento de novo no próximo backup."; return; }
+                            if (srv.find() == null) { error = "A conexão com o servidor caiu. Tento de novo no próximo backup."; return true; }
                             done++;
                             status(c, done, total, it.name);
                             continue;
@@ -502,6 +541,7 @@ public final class Backup {
             else finish(c, error, Math.max(0, pending));
             notifyUi(uploaded);
         }
+        return true;
     }
 
     private static void notifyUi(boolean uploaded) {

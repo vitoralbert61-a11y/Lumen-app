@@ -2,7 +2,7 @@
 /* Lumen — galeria de fotos do Umbrel */
 (() => {
 const N = window.LumenNative || null;          // presente dentro do app Android
-const VERSION = '1.6.0';
+const VERSION = '1.6.1';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -436,11 +436,11 @@ async function render() {
   if (S.view) S.scroll[prev] = scrollY;
   if (prev !== r.view + '/' + r.arg) clearSel();
   S.view = r.view; S.arg = r.arg;
-  $$('.nav button').forEach(b => b.classList.toggle('on', b.dataset.v === ({ album: 'albuns', auto: 'albuns', pessoas: 'albuns', pessoa: 'albuns', lugares: 'albuns', lugar: 'albuns', mapa: 'albuns', favoritos: 'albuns', lixeira: 'albuns', repetidas: 'albuns', videos: 'albuns', pasta: 'pastas', busca: 'fotos' }[r.view] || r.view)));
+  $$('.nav button').forEach(b => b.classList.toggle('on', b.dataset.v === ({ album: 'albuns', auto: 'albuns', pessoas: 'albuns', pessoa: 'albuns', lugares: 'albuns', lugar: 'albuns', mapa: 'albuns', favoritos: 'albuns', lixeira: 'albuns', repetidas: 'albuns', videos: 'albuns', pasta: 'pastas', busca: 'fotos', lembranca: 'fotos' }[r.view] || r.view)));
   if (S.grid) { S.grid.destroy(); S.grid = null; }
   setupScrub(null);
   const main = $('#main');
-  const views = { fotos: vPhotos, albuns: vAlbums, album: vAlbum, auto: vAuto, pessoas: vPeople, pessoa: vPerson, lugares: vPlaces, lugar: vPlace, mapa: vMap, pastas: vFolders, pasta: vFolder, favoritos: vFavs, videos: vVideos, lixeira: vTrash, repetidas: vDupes, busca: vSearch, ajustes: vSettings };
+  const views = { fotos: vPhotos, albuns: vAlbums, album: vAlbum, auto: vAuto, pessoas: vPeople, pessoa: vPerson, lugares: vPlaces, lugar: vPlace, mapa: vMap, pastas: vFolders, pasta: vFolder, favoritos: vFavs, videos: vVideos, lixeira: vTrash, repetidas: vDupes, lembranca: vMemoryOpen, busca: vSearch, ajustes: vSettings };
   const fn = views[r.view] || vPhotos;
   main.onclick = null;
   main.replaceChildren();
@@ -877,6 +877,9 @@ async function vSettings(main) {
         const on = new Set(st.folders.filter(f => f.on).map(f => f.id));
         on.has(id) ? on.delete(id) : on.add(id);
         N.setBackup(JSON.stringify({ folders: [...on] }));
+      } else if (k === 'memNotify' && !st.memNotify) {
+        N.setBackup(JSON.stringify({ memNotify: true }));
+        if (!st.notifOk) N.requestPermission();
       } else if (k === 'freeDays') {
         N.setBackup(JSON.stringify({ freeDays: +sw.dataset.v }));
         freePanel.asked = 0;
@@ -965,6 +968,7 @@ function backupPanel() {
   else if (s.error) line = 'Último erro: ' + esc(s.error);
   else if (s.lastRun) line = `Último backup ${ago(s.lastRun)}${s.pending ? ' · faltam ' + s.pending : ' · tudo em dia ✓'}`;
   else line = st.enabled ? 'Aguardando o primeiro backup' : 'Desligado';
+  if (st.enabled && 'memNotify' in st && !s.running) line += `<br>Foto nova na galeria sobe sozinha em alguns segundos${st.wifiOnly ? ' (no Wi-Fi)' : ''}`;
   const pct = s.running && s.total ? (s.done / s.total * 100) : 0;
   return `<div class="panel"><h3>Backup deste celular</h3>
     ${st.permission !== 'granted' ? `<div class="warn">O app precisa da permissão de fotos e vídeos ("Permitir tudo") para fazer o backup. <button class="btn sec" data-act="perm" style="height:30px;padding:0 6px">Dar permissão</button></div>` : ''}
@@ -975,7 +979,27 @@ function backupPanel() {
     <h3 style="margin-top:14px">Pastas do celular</h3>
     ${(st.folders || []).length ? st.folders.map(f => `<div class="prow">${ic('folder')}<div class="tx">${esc(f.name)}<small>${plural(f.count, 'item', 'itens')}</small></div>${`<button class="sw${f.on ? ' on' : ''}" data-bk="folder" data-id="${esc(f.id)}"></button>`}</div>`).join('') : `<div class="prow"><div class="tx"><small>${st.permission === 'granted' ? 'Nenhuma pasta com fotos encontrada' : 'Dê a permissão para ver as pastas'}</small></div></div>`}
     <div class="prow"><div class="tx">${s.uploaded ? plural(s.uploaded, 'item deste celular já está', 'itens deste celular já estão') + ' no Lumen' : ''}</div><button class="chip acc" data-act="backup-now">${ic('upload')}Fazer backup agora</button></div>
-  </div>${freePanel(st)}`;
+  </div>${freePanel(st)}${memPanel(st)}`;
+}
+/** Notificações de lembranças (só no app Android 1.3 ou mais novo) */
+function memPanel(st) {
+  if (!N || !N.memTest || !('memNotify' in st)) return '';
+  const sw = (k, on) => `<button class="sw${on ? ' on' : ''}" data-bk="${k}" aria-label="ligar/desligar"></button>`;
+  return `<div class="panel"><h3>Lembranças</h3>
+    <div class="prow">${ic('star')}<div class="tx">Avisar sobre lembranças<small>No máximo uma notificação por dia, entre 9h e 21h: "Neste dia", viagens, meses e momentos com pessoas</small></div>${sw('memNotify', st.memNotify)}</div>
+    ${st.memNotify && !st.notifOk ? `<div class="prow"><div class="tx">As notificações do Lumen estão bloqueadas<small>Sem elas não dá para avisar.</small></div><button class="chip acc" data-act="perm">Permitir</button></div>` : ''}
+    ${st.memNotify ? `<div class="prow"><div class="tx"><small>Quer ver como fica? Toque em "Testar" e a notificação aparece agora.</small></div><button class="chip" data-act="mem-test">Testar</button></div>` : ''}
+  </div>`;
+}
+/** aberto por uma notificação: mostra Fotos e abre a lembrança */
+async function vMemoryOpen(main, key) {
+  history.replaceState(null, '', '#/fotos');
+  S.view = 'fotos'; S.arg = '';
+  await vPhotos(main);
+  let r = null;
+  try { r = await api('memories'); } catch { }
+  const m = r && r.memories.find(x => x.key === key);
+  if (m) openStory(m); else toast('Essa lembrança não está mais disponível');
 }
 /** Liberar espaço: apagar do celular o que já está guardado no Lumen (só no app Android novo) */
 function freePanel(st) {
@@ -1048,6 +1072,7 @@ document.addEventListener('click', async e => {
       case 'perm': N && N.requestPermission(); break;
       case 'free-now': if (N && N.freeNow) { N.freeNow(); toast('Conferindo com o servidor…'); } break;
       case 'free-manage': if (N && N.openManageMedia) N.openManageMedia(); break;
+      case 'mem-test': if (N && N.memTest) { N.memTest(); toast('Procurando uma lembrança…'); } break;
       case 'backup-now': N && N.backupNow(); toast('Backup iniciado'); break;
       case 'save-conn': N && N.setConfig(JSON.stringify({ home: $('#cf-home').value, remote: $('#cf-remote').value })); toast('Endereços salvos'); break;
       case 'sel-clear': clearSel(); break;
