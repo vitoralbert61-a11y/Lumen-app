@@ -23,3 +23,14 @@ O APK é sempre assinado com a mesma chave (`app/lumen.keystore`), por isso as v
 - `BackupWorker.java`: roda o backup em segundo plano (WorkManager) com a notificação de progresso.
 - `Server.java`: os endereços (casa e Tailscale), o login e as chamadas HTTP.
 - `Store.java`: a lista do que já foi enviado.
+
+## Modo demonstração
+Sem servidor configurado, o app oferece **"Experimentar sem servidor"**: um servidor de mentira dentro do app (`DemoServer.java`, só em 127.0.0.1) com fotos de exemplo geradas por código (`app/src/main/assets/demo/`). Nada sai do celular e nada é apagado.
+
+## Publicar na Play Store
+A loja recebe o `.aab` assinado com a **chave de upload**, que fica fora do GitHub. Pode ser a mesma já usada em outro app seu.
+Em *Settings → Secrets and variables → Actions* deste repositório, crie:
+- `LUMEN_UPLOAD_KEYSTORE_B64` (o arquivo `.jks` em base64)
+- `LUMEN_KEYSTORE_PASSWORD`, `LUMEN_KEY_ALIAS`, `LUMEN_KEY_PASSWORD`
+
+Depois rode **Actions → Gerar APK → Run workflow** e baixe **Lumen-aab**.

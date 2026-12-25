@@ -26,10 +26,11 @@
     <h1>Servidor não encontrado</h1>
     <p>Em casa, confira se está no Wi-Fi. Fora de casa, ligue o Tailscale.</p>
     <label>Endereço em casa</label>
-    <input id="home" placeholder="192.168.0.249:4700" inputmode="url" autocomplete="off">
+    <input id="home" placeholder="192.168.1.10:4700" inputmode="url" autocomplete="off">
     <label>Endereço no Tailscale (começa com 100.)</label>
     <input id="remote" placeholder="100.x.x.x:4700" inputmode="url" autocomplete="off">
     <button id="go">Tentar de novo</button>
+    <button id="demo" class="hide" style="background:transparent;color:#ffb547;border:1px solid #ffb547;margin-top:12px">Experimentar sem servidor</button>
   </div>
 </div>
 <script>
@@ -39,6 +40,16 @@
   document.getElementById('off').className = connecting ? 'hide' : '';
   try {
     var c = JSON.parse(N.getConfig());
+    if (!c.logged) {
+      var d = document.getElementById('demo');
+      d.className = '';
+      d.onclick = function () { N.startDemo(); };
+    }
+    if (!c.home && !c.remote) {
+      document.querySelector('#off h1').textContent = 'Conecte ao seu servidor';
+      document.querySelector('#off p').textContent = 'O Lumen é a galeria do seu próprio servidor. Informe o endereço dele, ou experimente com fotos de exemplo.';
+      document.getElementById('go').textContent = 'Conectar';
+    }
     document.getElementById('home').value = (c.home || '').replace(/^http:\/\//, '');
     document.getElementById('remote').value = (c.remote || '').replace(/^http:\/\//, '');
   } catch (e) {}

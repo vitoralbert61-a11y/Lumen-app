@@ -21,7 +21,6 @@ import java.util.List;
  * o login (token) e as chamadas HTTP.
  */
 public final class Server {
-    public static final String DEFAULT_HOME = "http://192.168.0.249:4700";
     public static final int PORT = 4700;
 
     private static Server inst;
@@ -32,14 +31,19 @@ public final class Server {
     }
 
     private final SharedPreferences sp;
+    private final Context app;
+    /** endereço que já vem preenchido (só no APK instalado à mão; na versão da loja é vazio) */
+    private final String defaultHome;
     private volatile String active;
     private volatile long activeAt;
 
     private Server(Context c) {
+        app = c;
         sp = c.getSharedPreferences("lumen", Context.MODE_PRIVATE);
+        defaultHome = c.getString(R.string.default_home);
     }
 
-    public String home() { return sp.getString("home", DEFAULT_HOME); }
+    public String home() { return sp.getString("home", defaultHome); }
     public String remote() { return sp.getString("remote", ""); }
     public String token() { return sp.getString("token", ""); }
     public String activeOrEmpty() { String a = active; return a == null ? "" : a; }
@@ -78,6 +82,7 @@ public final class Server {
      *  Testa casa e Tailscale ao mesmo tempo: em casa ganha o endereço de casa (mais rápido);
      *  fora de casa não precisa esperar o de casa desistir para usar o Tailscale. */
     public synchronized String find() {
+        if (demo()) return active = DemoServer.start(app);
         long now = System.currentTimeMillis();
         if (active != null && now - activeAt < 30000) return active;
         if (active != null && ping(active)) { activeAt = now; return active; }
@@ -116,6 +121,23 @@ public final class Server {
         active = b;
         activeAt = System.currentTimeMillis();
         return b;
+    }
+
+    public boolean demo() { return sp.getBoolean("demo", false); }
+
+    /** Entra ou sai do modo demonstração. O backup de verdade fica guardado e volta ao sair. */
+    public synchronized void setDemo(boolean on) {
+        if (on == demo()) return;
+        SharedPreferences.Editor e = sp.edit().putBoolean("demo", on);
+        if (on) e.putBoolean("beforeDemo", sp.getBoolean("enabled", false)).putBoolean("enabled", false);
+        else e.putBoolean("enabled", sp.getBoolean("beforeDemo", false));
+        e.putLong("st_last", 0).putString("st_error", "").putInt("st_pending", 0).apply();
+        if (!on) {
+            DemoServer.stop();
+            Store.dropDemo(app);
+        }
+        Space.forget();
+        reset();
     }
 
     /** Esquece o endereço escolhido (a rede mudou). */
@@ -211,6 +233,7 @@ public final class Server {
             o.put("home", home());
             o.put("remote", remote());
             o.put("active", activeOrEmpty());
+            o.put("logged", !token().isEmpty());
         } catch (Exception ignored) { }
         return o;
     }

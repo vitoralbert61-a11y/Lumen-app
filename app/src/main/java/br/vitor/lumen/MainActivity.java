@@ -35,6 +35,9 @@ import androidx.activity.result.IntentSenderRequest;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.core.content.FileProvider;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -106,7 +109,16 @@ public class MainActivity extends ComponentActivity {
 
         web = new WebView(this);
         web.setBackgroundColor(0xFF0E1014);
-        setContentView(web);
+        // Android 15+ desenha atrás das barras do sistema: afasta a página delas e do teclado
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(0xFF0E1014);
+        root.addView(web, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        ViewCompat.setOnApplyWindowInsetsListener(root, (v, insets) -> {
+            Insets i = insets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout() | WindowInsetsCompat.Type.ime());
+            v.setPadding(i.left, i.top, i.right, i.bottom);
+            return WindowInsetsCompat.CONSUMED;
+        });
+        setContentView(root);
 
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
@@ -473,6 +485,16 @@ public class MainActivity extends ComponentActivity {
         });
     }
 
+    private void switchDemo(boolean on) {
+        main.post(() -> {
+            srv.setDemo(on);
+            Backup.schedule(MainActivity.this);
+            backupKicked = false;
+            currentBase = null;
+            connect(null);
+        });
+    }
+
     // ---------------- ponte com a tela ----------------
     private class Bridge {
         @JavascriptInterface
@@ -549,6 +571,13 @@ public class MainActivity extends ComponentActivity {
                 } catch (Exception e) { toast("Abra Configurações → Apps → Lumen → Gerenciar mídia"); }
             });
         }
+
+        /** "Experimentar sem servidor": fotos de exemplo, nada sai do celular */
+        @JavascriptInterface
+        public void startDemo() { switchDemo(true); }
+
+        @JavascriptInterface
+        public void exitDemo() { switchDemo(false); }
 
         @JavascriptInterface
         public void retry() {

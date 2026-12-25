@@ -40,6 +40,16 @@ final class Space {
 
     static boolean supported() { return Build.VERSION.SDK_INT >= 30; }
 
+    /** a versão da Play Store não declara "Gerenciar mídia" */
+    static boolean declaresManage(Context c) {
+        try {
+            String[] l = c.getPackageManager().getPackageInfo(c.getPackageName(), android.content.pm.PackageManager.GET_PERMISSIONS).requestedPermissions;
+            return l != null && java.util.Arrays.asList(l).contains("android.permission.MANAGE_MEDIA");
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     static boolean canManage(Context c) {
         return Build.VERSION.SDK_INT >= 31 && MediaStore.canManageMedia(c);
     }
@@ -57,7 +67,7 @@ final class Space {
             o.put("freeDays", p.getInt("freeDays", 30));
             o.put("freeSupported", supported());
             o.put("freeManage", canManage(c));
-            o.put("freeManageAsk", Build.VERSION.SDK_INT >= 31);
+            o.put("freeManageAsk", Build.VERSION.SDK_INT >= 31 && declaresManage(c));
             JSONObject f = new JSONObject();
             Found l = last;
             f.put("busy", BUSY.get());

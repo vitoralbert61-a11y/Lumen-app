@@ -8,14 +8,25 @@ import android.database.sqlite.SQLiteOpenHelper;
 
 /** Lista local do que este celular já mandou para o servidor (id do MediaStore + data de modificação). */
 final class Store extends SQLiteOpenHelper {
-    private static Store inst;
+    private static Store inst, demo;
 
     static synchronized Store get(Context c) {
-        if (inst == null) inst = new Store(c.getApplicationContext());
+        // a demonstração usa uma lista separada, para não marcar fotos como guardadas de verdade
+        if (Server.get(c).demo()) {
+            if (demo == null) demo = new Store(c.getApplicationContext(), "demo.db");
+            return demo;
+        }
+        if (inst == null) inst = new Store(c.getApplicationContext(), "backup.db");
         return inst;
     }
 
-    private Store(Context c) { super(c, "backup.db", null, 1); }
+    static synchronized void dropDemo(Context c) {
+        if (demo != null) demo.close();
+        demo = null;
+        c.getApplicationContext().deleteDatabase("demo.db");
+    }
+
+    private Store(Context c, String name) { super(c, name, null, 1); }
 
     @Override
     public void onCreate(SQLiteDatabase db) {

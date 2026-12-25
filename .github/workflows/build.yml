@@ -3,7 +3,7 @@ name: Gerar APK
 on:
   push:
     branches: [main]
-    paths-ignore: ['server/**', '.github/workflows/docker.yml']
+    paths-ignore: ['server/*.js', 'server/test/**', 'server/tools/**', '.github/workflows/docker.yml']
   workflow_dispatch:
 
 permissions:
@@ -12,6 +12,8 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      ASSINA: ${{ secrets.LUMEN_UPLOAD_KEYSTORE_B64 != '' && 'sim' || 'nao' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -37,3 +39,24 @@ jobs:
           git add Lumen.apk
           git commit -q -m "APK de ${GITHUB_SHA::7}"
           git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" apk
+
+      # .aab da Play Store: sempre compila; só sai assinado (e para baixar) se os Secrets da chave existirem
+      - name: Gerar o .aab da Play Store
+        env:
+          KS_B64: ${{ secrets.LUMEN_UPLOAD_KEYSTORE_B64 }}
+          LUMEN_KEYSTORE_PASSWORD: ${{ secrets.LUMEN_KEYSTORE_PASSWORD }}
+          LUMEN_KEY_ALIAS: ${{ secrets.LUMEN_KEY_ALIAS }}
+          LUMEN_KEY_PASSWORD: ${{ secrets.LUMEN_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KS_B64" ]; then
+            echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/upload.jks"
+            export LUMEN_KEYSTORE="$RUNNER_TEMP/upload.jks"
+          fi
+          gradle bundleRelease --no-daemon --stacktrace
+          rm -f "$RUNNER_TEMP/upload.jks"
+      - uses: actions/upload-artifact@v4
+        if: env.ASSINA == 'sim'
+        with:
+          name: Lumen-aab
+          path: app/build/outputs/bundle/release/*.aab
+          retention-days: 7
