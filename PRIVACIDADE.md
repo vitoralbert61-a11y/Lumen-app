@@ -19,5 +19,13 @@ Ao abrir o **mapa**, as imagens do mapa são baixadas do OpenStreetMap, que rece
 ## Apagar
 Dados no celular: desinstale o app ou limpe os dados dele. Fotos e conta no servidor: apague pelo próprio servidor, que é seu. O app só apaga fotos do celular se você pedir, e o Android pede a sua confirmação.
 
+## Excluir a conta e os dados
+A conta (usuário e senha) e as fotos existem **somente no seu servidor**; o desenvolvedor não guarda nada.
+1. **Um usuário:** o administrador abre Ajustes → Usuários no Lumen e apaga o usuário, escolhendo se os arquivos dele também são apagados.
+2. **Tudo, incluindo o administrador:** desinstale o Lumen do seu servidor e apague as pastas de dados e de fotos.
+3. **No celular:** desinstale o app ou limpe os dados dele.
+
+Dúvidas: vitoralbert61@gmail.com
+
 ## Modo demonstração
 Usa fotos de exemplo. Nada sai do celular.
