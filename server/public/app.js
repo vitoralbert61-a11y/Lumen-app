@@ -1041,6 +1041,7 @@ function connPanel() {
     <div class="prow"><div class="tx">Em casa<small>IP do Umbrel na rede de casa</small><input class="field" id="cf-home" style="margin-top:8px" value="${esc(c.home || '')}" placeholder="192.168.0.249:4700"></div></div>
     <div class="prow"><div class="tx">Fora de casa (Tailscale)<small>IP do Umbrel no Tailscale, começa com 100.</small><input class="field" id="cf-remote" style="margin-top:8px" value="${esc(c.remote || '')}" placeholder="100.x.x.x:4700"></div></div>
     <div class="prow"><div class="tx"><small>Usando agora: ${esc(c.active || '—')}</small></div><button class="chip acc" data-act="save-conn">Salvar</button></div>
+    <div class="prow"><div class="tx"><a href="https://github.com/vitoralbert61-a11y/Lumen-app/blob/main/PRIVACIDADE.md" style="color:var(--acc)">Política de privacidade</a></div></div>
   </div>`;
 }
 
